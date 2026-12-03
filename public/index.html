@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru" data-type="software" data-radius="soft" data-buttons="solid">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#f5f7fb">
+  <meta name="description" content="Вектор — школьный кабинет результатов СтатГрада, разбора ошибок и подготовки.">
+  <meta property="og:title" content="Вектор · Школьная аналитика">
+  <meta property="og:description" content="Результаты СтатГрада, отчёты и подготовка.">
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+  <title>Вектор · Школьная аналитика</title>
+</head>
+<body>
+  <a class="skip" href="#main">К содержанию</a>
+  <div id="app"><main id="main" class="boot"><img src="/mark.svg" alt="" width="42" height="42"><p>Загружаем школьный кабинет…</p></main></div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-inner">
+      <header class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-button" id="close-dialog" type="button" aria-label="Закрыть"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="/interface-icons.svg#x"></use></svg></button></header>
+      <div id="dialog-body"></div>
+    </div>
+  </dialog>
+  <div id="notice" role="status" class="toast" hidden></div>
+  <noscript>Для школьного кабинета нужен JavaScript.</noscript>
+</body>
+</html>
