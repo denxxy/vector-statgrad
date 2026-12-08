@@ -36,12 +36,12 @@ export function staffPage(user, data, selection, page) {
       tag(work.date >= data.today ? 'Запланирована' : 'Ожидает результатов'),
     `<strong>${pct(work.average)}</strong>`,
     `<a class="text-link" href="/cabinet/work/${work.id}/${workContext}">Статистика</a>`
-  ]), 'Работ в этой выборке пока нет.');
+  ]), 'Работ в этой выборке пока нет.', { stackOnMobile: true });
   const topicPanel = panel('Темы по классам', 'Тема попадает в список, если в ней потеряли хотя бы один балл.',
     table('Темы по классам', ['Тема', 'Класс', 'Предмет', 'Задания с потерей баллов', 'Результат'], topics.map((topic) => [
       esc(topic.name), esc(topic.className), esc(topic.subject), `${topic.errors} / ${topic.total}`,
       `<strong>${pct(topic.score)}</strong>`
-    ]), 'В этой выборке нет тем с потерей баллов.'), topicPage ? controls : '', 'table-panel');
+    ]), 'В этой выборке нет тем с потерей баллов.', { stackOnMobile: true }), '', 'table-panel');
   const summary = panel('Сводный ИИ-разбор', 'Разбор учитывает выбранные класс и предмет.',
     `<div class="ai-report">
     <div data-ai-body tabindex="-1">${data.aiEnabled ? (completed.length
@@ -49,7 +49,8 @@ export function staffPage(user, data, selection, page) {
     ${data.aiEnabled && completed.length ? `<form data-form="group-ai" data-mode="${mode}">
       <button class="button primary">Сформировать ИИ-разбор</button><p class="form-feedback" aria-live="polite"></p></form>` : ''}
     </div>`);
-  return `${heading(title, '', user.role === 'admin' && !topicPage ? `<a class="button primary" href="/cabinet/import">Импорт результатов</a>` : '')}
+  return `${heading(title, '', user.role === 'admin' && !topicPage ? `<a class="button primary" href="/cabinet/import">${icon('upload')} Импорт результатов</a>` : '')}
+    <div class="view-tools" role="group" aria-label="Фильтры результатов">${controls}</div>
     ${topicPage ? topicPanel : `
     <div class="stat-grid" aria-label="Сводка результатов">
       ${stat(attendance ? 'Работы по расписанию' : 'Средний результат', attendance ? items.length : pct(avg))}
@@ -58,7 +59,7 @@ export function staffPage(user, data, selection, page) {
     </div>
     ${panel(attendance ? 'Динамика участия' : 'Динамика результатов',
       attendance ? 'Доля учеников, по которым загружены результаты.' : '',
-      chart(series, { bars: attendance, label: attendance ? 'Динамика участия' : 'Динамика результатов' }), controls, 'staff-chart')}
+      chart(series, { bars: attendance, label: attendance ? 'Динамика участия' : 'Динамика результатов' }), '', 'staff-chart')}
     ${panel(attendance ? 'Расписание работ' : 'Результаты по работам', '', workingTable, '', 'table-panel')}
     ${attendance ? '' : topicPanel + summary}`}`;
 }
@@ -112,14 +113,16 @@ export function staffWork(workResult, context, user) {
       row.userId ? `<a class="text-link" href="/cabinet/pupil/${work.id}/${workContext}/${row.userId}">Баллы по заданиям</a>` :
         pendingMarks(row.marks)),
       primaryResult(row.earned, row.maximum), egeResult(row.ege), `<strong>${pct(row.score)}</strong>`
-    ]), 'Результаты ещё не загружены.'), scale ? egeScaleLink(scale) : '', 'table-panel work-pupil-table')
+    ]), 'Результаты ещё не загружены.', { stackOnMobile: true }), scale ? egeScaleLink(scale) : '', 'table-panel work-pupil-table')
     + panel('Распределение результатов', stats.egeAverage ? `Медиана ${pct(stats.median)}. Разброс ${range}.` : '',
       stats.submitted ? distribution : empty('Результаты этой работы ещё не загружены.'))
     + panel('Статистика по заданиям', '', table('Статистика по заданиям',
       ['№', 'Тема', 'Средний %', 'Полный балл', 'Частично', 'Ноль баллов'], tasks.map((task) => [
         esc(task.number), esc(task.topic || '—'), `<strong>${pct(task.score)}</strong>`,
         `${task.full} из ${task.total}`, task.partial, task.zero
-      ]), 'Баллы по заданиям появятся после загрузки.'), '', 'table-panel work-task-table');
+      ]), 'Баллы по заданиям появятся после загрузки.', {
+        sortValues: tasks.map(({ number, topic, score, full, partial, zero }) => [number, topic, score, full, partial, zero])
+      }), '', 'table-panel work-task-table');
 }
 
 export function pupilPage(result, context) {
@@ -138,12 +141,12 @@ export function pupilPage(result, context) {
 export function usersPage(users, audit, user, selection) {
   const filtered = users.filter((row) => !selection.role || labels[row.role] === selection.role);
   return `${heading('Пользователи', '',
-    `<button class="button primary" data-action="create-user">Добавить пользователя</button>`)}
+    `<button class="button primary" data-action="create-user">${icon('user-plus')} Добавить пользователя</button>`)}
     ${panel('Учётные записи', '', table('Учётные записи', ['Имя и логин', 'Роль', 'Класс', 'Статус', ''], filtered.map((row) => [
       `<div class="cell-title"><strong>${esc(row.name)}</strong><small>${esc(row.login)}</small></div>`,
       labels[row.role], esc(row.className || row.headClass || '—'), row.active ? tag('Активна', 'green') : tag('Отключена'),
       row.id !== user.id ? `<button class="text-link" data-action="edit-user" data-id="${row.id}">Настроить</button>` : ''
-    ])), filters('role', 'Все роли', Object.values(labels), selection.role), 'table-panel')}
+    ]), 'Нет пользователей с выбранной ролью.', { stackOnMobile: true }), filters('role', 'Все роли', Object.values(labels), selection.role), 'table-panel')}
     ${panel('Журнал изменений', '', table('Журнал изменений', ['Дата и время (UTC)', 'Администратор', 'Действие'], audit.map((row) => [
       esc(row.at), esc(row.name), esc(row.operation)
     ])), '', 'table-panel')}`;
@@ -151,29 +154,31 @@ export function usersPage(users, audit, user, selection) {
 
 const field = (label, name, value = '', attributes = '') => `<label class="field">${label}<input name="${name}" value="${esc(value)}" ${attributes}></label>`;
 export function userForm(row = {}) {
-  return `<form class="stack-form" data-form="user" data-id="${row.id || ''}">
+  const role = row.role || 'student';
+  return `<form class="stack-form user-form" data-form="user" data-id="${row.id || ''}">
     <div class="fields-two">${field('Имя и фамилия', 'name', row.name, 'required maxlength="100"')}${field('Школьный логин', 'login', row.login, 'required pattern="[a-zA-Z0-9._\\-]{3,48}" autocomplete="off"')}</div>
-    <div class="fields-two"><label class="field">Роль<select name="role">${Object.entries(labels).map(([key, value]) =>
-      `<option value="${key}" ${key === (row.role || 'student') ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
-    ${field('Класс ученика', 'className', row.className, 'placeholder="11А" maxlength="24"')}</div>
-    ${field('Класс классного руководителя', 'headClass', row.headClass, 'placeholder="11А" maxlength="24"')}
-    <label class="field">Предметы и классы учителя<textarea rows="2" name="scopes">${esc(row.scopes?.map((scope) => scope.className + ': ' + scope.subject).join('\n'))}</textarea><small>Одно назначение на строку в формате «11А: Математика».</small></label>
-    ${field('Идентификатор МЭШ (sub)', 'oidcSub', row.oidcSub, 'maxlength="256" autocomplete="off"')}
-    <label class="check"><input type="checkbox" name="active" ${row.active !== false ? 'checked' : ''}> Учётная запись активна</label>
-    <label class="check"><input type="checkbox" name="issuePassword" ${row.id ? '' : 'checked'}> Выпустить временный пароль</label>
-    ${row.hasPassword ? '<label class="check"><input type="checkbox" name="removePassword"> Отключить вход по паролю</label>' : ''}
+    <div class="field"><label for="user-role">Роль</label><select id="user-role" name="role">${Object.entries(labels).map(([key, value]) =>
+      `<option value="${key}" ${key === role ? 'selected' : ''}>${value}</option>`).join('')}</select></div>
+    <fieldset class="role-fields" data-user-role="student" ${role === 'student' ? '' : 'hidden disabled'}>
+      ${field('Класс ученика', 'className', row.className, 'required placeholder="11А" maxlength="24"')}
+    </fieldset>
+    <fieldset class="role-fields" data-user-role="teacher" ${role === 'teacher' ? '' : 'hidden disabled'}>
+      ${field('Класс классного руководителя', 'headClass', row.headClass, 'placeholder="11А" maxlength="24"')}
+      <label class="field">Предметы и классы учителя<textarea rows="2" name="scopes">${esc(row.scopes?.map((scope) => scope.className + ': ' + scope.subject).join('\n'))}</textarea><small>Одно назначение на строку в формате «11А: Математика».</small></label>
+    </fieldset>
+    <fieldset class="account-settings"><legend>Доступ к кабинету</legend>
+      ${field('Идентификатор МЭШ', 'oidcSub', row.oidcSub, 'maxlength="256" autocomplete="off"')}
+      <label class="check"><input type="checkbox" name="active" ${row.active !== false ? 'checked' : ''}> Учётная запись активна</label>
+      <label class="check"><input type="checkbox" name="issuePassword" ${row.id ? '' : 'checked'}> Выдать временный пароль</label>
+      ${row.hasPassword ? '<label class="check"><input type="checkbox" name="removePassword"> Отключить вход по паролю</label>' : ''}
+    </fieldset>
     <div class="form-actions"><button class="button primary">Сохранить</button><p class="form-feedback" aria-live="polite"></p></div>
   </form>`;
 }
 
 export function importsPage(fipiMath, pendingCount) {
   return `${heading('Работы и материалы')}
-    ${panel('Банк ФИПИ по математике', 'Счётчик учитывает задания, опубликованные по коду открытого банка.',
-      table('Загрузка банка ФИПИ', ['Уровень', 'В первой партии', 'Опубликовано по коду'], fipiMath.map((row) => [
-        `<a class="text-link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.label)}</a>`,
-        esc(row.queued), `<strong data-fipi-published="${esc(row.level)}">${esc(row.published)}</strong>`
-      ])), '<div class="form-actions"><a class="text-link" href="/api/admin/materials/fipi-math/template" download>Шаблон ФИПИ JSON</a><a class="text-link" href="/api/admin/materials/fipi-math/template.csv" download>Шаблон ФИПИ CSV</a></div>', 'table-panel')}
-    <div class="topic-grid">
+    <div class="topic-grid import-cards">
       ${panel('Импорт результатов', '',
       `<form class="stack-form" data-form="results-import"><div class="form-actions">
       <a class="text-link" href="/templates/results.xlsx" download>Скачать шаблон Excel</a>
@@ -200,5 +205,10 @@ export function importsPage(fipiMath, pendingCount) {
       ${field('Код работы', 'code', '', 'required placeholder="MA-2026-12-11A" maxlength="60"')}${field('Название', 'title', '', 'required maxlength="150"')}
       ${field('Предмет', 'subject', '', 'required maxlength="100"')}${field('Дата', 'date', '', 'required type="date"')}
       ${field('Класс', 'className', '', 'required placeholder="11А" maxlength="24"')}${field('Число участников', 'expected', '', 'required type="number" min="1" max="2000"')}</div>
-      <button class="button primary">Добавить в расписание</button><p class="form-feedback" aria-live="polite"></p></form>`, '', 'form-panel')}`;
+      <button class="button primary">Добавить в расписание</button><p class="form-feedback" aria-live="polite"></p></form>`, '', 'form-panel')}
+    ${panel('Банк ФИПИ по математике', '',
+      table('Загрузка банка ФИПИ', ['Уровень', 'В первой партии', 'Опубликовано по коду'], fipiMath.map((row) => [
+        `<a class="text-link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.label)}</a>`,
+        esc(row.queued), `<strong data-fipi-published="${esc(row.level)}">${esc(row.published)}</strong>`
+      ]), 'Нет данных о публикациях.', { stackOnMobile: true }), '<div class="form-actions"><a class="text-link" href="/api/admin/materials/fipi-math/template" download>Шаблон ФИПИ JSON</a><a class="text-link" href="/api/admin/materials/fipi-math/template.csv" download>Шаблон ФИПИ CSV</a></div>', 'table-panel')}`;
 }

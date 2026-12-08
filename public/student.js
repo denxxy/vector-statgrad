@@ -11,14 +11,16 @@ export function studentHome(user, data, selection) {
   const avg = mean(completed.map((work) => work.result.score));
   const weak = data.plan.length;
   const name = user.name.split(' ')[0];
-  return `${heading(`${name}, добрый день!`)}
+  return `${heading(`${name}, добрый день!`, user.className ? `${user.className} класс` : '')}
   ${latest ? `<section class="report-hero" aria-labelledby="latest-title">
     <div class="hero-copy">
+      <span class="hero-context">Последняя работа</span>
       <h2 id="latest-title">${esc(latest.title)}</h2>
       <p>${date(latest.date, 'long')}</p>
       <a class="button hero-button" href="/cabinet/work/${latest.id}">Открыть отчёт</a>
     </div>
-    <div class="hero-score"><small>Последний СтатГрад</small><strong>${latest.result.score}<span>%</span></strong></div>
+    <div class="hero-score"><small>Выполнение</small><strong>${latest.result.score}<span>%</span></strong>
+      <progress max="100" value="${latest.result.score}" aria-label="Выполнение последней работы"></progress></div>
   </section>` : panel('Последний СтатГрад', '', empty('Здесь появится отчёт после загрузки первой работы.'))}
   <section class="stat-grid" aria-label="Сводка ученика">
     ${stat('Средний результат', pct(avg))}
@@ -28,7 +30,8 @@ export function studentHome(user, data, selection) {
   <div class="dashboard-grid">
     ${panel('Динамика результатов', '', chart(series, { label: 'Динамика результатов' }),
       filters('subject', 'Все предметы', uniq(completed.map((w) => w.subject)), selection.subject), 'performance')}
-    ${panel('Моя подготовка', '', practice.exercises ? `<div class="practice-summary"><strong>${practice.solved} из ${practice.exercises}</strong><p>заданий решено</p></div>
+    ${panel('Моя подготовка', '', practice.exercises ? `<div class="practice-summary"><strong>${practice.solved} из ${practice.exercises}</strong><p>заданий решено</p>
+      <progress value="${practice.solved}" max="${practice.exercises}" aria-label="Решённые задания"></progress></div>
       <a class="button secondary wide" href="/cabinet/prepare">Продолжить подготовку</a>`
       : `${empty('Подборка появится после разбора работ.')}<a class="button secondary wide" href="/cabinet/prepare">Открыть материалы</a>`, '', 'practice-panel')}
   </div>
@@ -53,12 +56,12 @@ export function resultsPage(data, selection, schedule = false) {
   if (!schedule) items.reverse();
   return `${heading(schedule ? 'График СтатГрадов' : 'Мои результаты')}
     ${panel(schedule ? 'Предстоящие работы' : 'Диагностические работы', '',
-      table('Диагностические работы', ['Работа', 'Дата', 'Класс', ...(schedule ? ['Статус'] : ['Первичный балл', 'Баллы ЕГЭ']), ''], items.map((w) => [
+      table(schedule ? 'Предстоящие работы' : 'Диагностические работы', ['Работа', 'Дата', 'Класс', ...(schedule ? ['Статус'] : ['Первичный балл', 'Баллы ЕГЭ', ''])], items.map((w) => [
         `<div class="cell-title"><strong>${esc(w.title)}</strong>${w.title === w.subject ? '' : `<small>${esc(w.subject)}</small>`}</div>`,
         date(w.date, 'long'), esc(w.className), ...(schedule ? [tag('Запланирована')]
-          : [`<strong>${primaryResult(w.result.earned, w.result.maximum)}</strong>`, egeResult(w.result.ege)]),
-        w.result ? `<a class="text-link" href="/cabinet/work/${w.id}">Отчёт</a>` : ''
-      ]), 'Работ в этой выборке пока нет.'),
+          : [`<strong>${primaryResult(w.result.earned, w.result.maximum)}</strong>`, egeResult(w.result.ege),
+            `<a class="text-link" href="/cabinet/work/${w.id}">Отчёт</a>`])
+      ]), 'Работ в этой выборке пока нет.', { stackOnMobile: true }),
       filters('subject', 'Все предметы', uniq(works.map((w) => w.subject)), selection.subject), 'table-panel')}`;
 }
 
@@ -67,18 +70,24 @@ export function preparation(data, catalog, selection) {
   const subjects = uniq(catalog.map((topic) => topic.subject));
   const sections = selection.subject ? [selection.subject] : subjects;
   const generalCatalog = catalog.filter((topic) => !topic.profileUnit);
-  return `${heading('Подготовка')}
-    ${panel('План подготовки', 'Сначала темы с наименьшей долей баллов.',
-      select(data.plan).length ? `<div class="catalog-grid">${select(data.plan).map((item) => topicCard(item, true)).join('')}</div>`
+  const plan = select(data.plan);
+  const firstTopics = plan.slice(0, 3);
+  const otherTopics = plan.slice(firstTopics.length);
+  return `${heading('Подготовка', '', filters('subject', 'Все предметы', subjects, selection.subject))}
+    ${panel('Темы для повторения', '',
+      plan.length ? `<div class="catalog-grid">${firstTopics.map((item) => topicCard(item, true)).join('')}</div>
+        ${otherTopics.length ? `<details class="prep-more"><summary>Остальные темы (${otherTopics.length})</summary>
+          <div class="catalog-grid">${otherTopics.map((item) => topicCard(item, true)).join('')}</div></details>` : ''}`
         : empty('В этой выборке пока нет тем для повторения.'))}
-    ${!selection.subject || selection.subject === 'Математика' ? panel('Курс профильной математики',
-      `${catalog.length - generalCatalog.length} тема по кодификатору ФИПИ.`,
-      '<a class="button primary" href="/cabinet/profile-math">Открыть курс</a>') + panel('Банк ФИПИ по математике', '',
-      '<div class="fipi-levels"><a class="button secondary" href="/cabinet/fipi/base">Базовый уровень</a><a class="button secondary" href="/cabinet/fipi/profile">Профильный уровень</a></div>') : ''}
+    ${!selection.subject || selection.subject === 'Математика' ? `<div class="topic-grid study-options">
+      ${panel('Курс профильной математики', `${catalog.length - generalCatalog.length} тема по кодификатору ФИПИ.`,
+        '<a class="button primary" href="/cabinet/profile-math">Открыть курс</a>')}
+      ${panel('Банк ФИПИ по математике', '',
+        '<div class="fipi-levels"><a class="button secondary" href="/cabinet/fipi/base">Базовый уровень</a><a class="button secondary" href="/cabinet/fipi/profile">Профильный уровень</a></div>')}
+      </div>` : ''}
     ${panel('Задания по темам', '', sections.length ? `<div class="topic-subjects">${sections.map((subject) =>
       `<div><h3>${esc(subject)}</h3><div class="catalog-grid">${generalCatalog.filter((topic) => topic.subject === subject)
-        .map((item) => topicCard(item)).join('')}</div></div>`).join('')}</div>` : empty('В этой выборке пока нет материалов.'),
-      filters('subject', 'Все предметы', subjects, selection.subject))}`;
+        .map((item) => topicCard(item)).join('')}</div></div>`).join('')}</div>` : empty('В этой выборке пока нет материалов.'))}`;
 }
 
 export function profileMathPage({ sections, source, examTasks, trackProgress }, isStudent, taskNumber) {
@@ -348,5 +357,5 @@ export function reportPage(result) {
   ${panel('Баллы по заданиям', '', table('Баллы по заданиям', ['Задание', 'Тема', 'Баллы', 'Статус'], items.map((item) => [
     '№ ' + esc(item.number), item.topicId ? `<a class="text-link" href="/cabinet/topic/${item.topicId}">${esc(item.topic)}</a>` : '—',
     `${item.earned} / ${item.maximum}`, item.earned === item.maximum ? tag('Полный балл', 'green') : tag(item.topicId ? 'Повторить тему' : 'Потеря баллов', 'amber')
-  ])), '', 'table-panel')}`;
+  ]), 'Баллы ещё не загружены.', { stackOnMobile: true }), '', 'table-panel')}`;
 }

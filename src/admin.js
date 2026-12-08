@@ -8,6 +8,7 @@ import { parseMaterialsFile } from './materials-file.js';
 import { normalizeAnswer } from './answers.js';
 import { assignSourceTopics } from './work-topics.js';
 import { readResultsWorkbook, unclassifiedTopic, workbookClassPattern } from './results-xlsx.js';
+import { getChatSettings, saveChatSettings } from './chat.js';
 
 const loginPattern = /^[a-z0-9._-]{3,48}$/;
 const text = (value, limit = 100) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
@@ -37,6 +38,12 @@ export function attachAdmin(app, requireUser) {
   app.get('/api/admin/users', (_req, res) => res.json(all('SELECT * FROM users ORDER BY name').map(adminView)));
   app.get('/api/admin/audit', (_req, res) => res.json(all(`SELECT a.at,a.operation,u.name
     FROM audit a JOIN users u ON u.id=a.actor ORDER BY a.id DESC LIMIT 50`)));
+  app.get('/api/admin/chat', (_req, res) => res.json(getChatSettings()));
+  app.patch('/api/admin/chat', (req, res) => {
+    const error = saveChatSettings(req.body, req.user.id);
+    if (error) return fail(res, error);
+    res.json(getChatSettings());
+  });
 
   app.post('/api/admin/users', (req, res) => saveUser(req, res));
   app.patch('/api/admin/users/:id', (req, res) => {

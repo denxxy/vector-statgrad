@@ -33,11 +33,56 @@ export const heading = (title, text, action = '') => `<div class="page-heading">
   <div><h1>${esc(title)}</h1>${text ? `<p>${esc(text)}</p>` : ''}</div>${action}</div>`;
 export const panel = (title, description, body, action = '', extra = '') => `<section class="panel ${extra}">
   <div class="panel-head"><div><h2>${esc(title)}</h2>${description ? `<p>${esc(description)}</p>` : ''}</div>${action}</div>${body}</section>`;
-export const table = (label, columns, rows, blank = 'Данных пока нет.') => rows.length ? `
-  <div class="table-wrap" tabindex="0" role="region" aria-label="${esc(label)}"><table aria-label="${esc(label)}"><thead><tr>
-  ${columns.map((name) => `<th scope="col">${esc(name)}</th>`).join('')}</tr></thead><tbody>
-  ${rows.map((row) => `<tr>${row.map((cell, index) => index ? `<td>${cell}</td>` : `<th scope="row">${cell}</th>`).join('')}</tr>`).join('')}
-  </tbody></table></div>` : empty(blank);
+export function table(label, columns, rows, blank = 'Данных пока нет.', { stackOnMobile = false, sortValues } = {}) {
+  if (!rows.length) return empty(blank);
+  const renderHeading = (name, index) => {
+    if (!sortValues) return `<th scope="col" role="columnheader">${esc(name)}</th>`;
+    return `<th scope="col" role="columnheader"${index === 0 ? ' aria-sort="ascending"' : ''}>
+      <button type="button" class="table-sort" data-sort-column="${index}">${esc(name)}
+        <span class="sort-indicator" aria-hidden="true"></span>
+      </button></th>`;
+  };
+  const renderCell = (cell, index) => {
+    if (index === 0) return `<th role="rowheader" scope="row">${cell}</th>`;
+    if (!stackOnMobile) return `<td role="cell">${cell}</td>`;
+    const name = columns[index];
+    return `<td role="cell"${name ? '' : ' class="table-action"'}>
+      ${name ? `<span class="mobile-cell-label" aria-hidden="true">${esc(name)}</span>` : ''}
+      <div class="cell-value">${cell}</div></td>`;
+  };
+  return `<div class="table-wrap ${stackOnMobile ? 'table-stack' : ''}" tabindex="0" role="region" aria-label="${esc(label)}">
+    <table role="table" aria-label="${esc(label)}"><thead role="rowgroup"><tr role="row">
+    ${columns.map(renderHeading).join('')}</tr></thead><tbody role="rowgroup">
+    ${rows.map((row, index) => {
+      const sortData = sortValues ? ` data-sort-values="${esc(JSON.stringify(sortValues[index]))}" data-sort-order="${index}"` : '';
+      return `<tr role="row"${sortData}>${row.map(renderCell).join('')}</tr>`;
+    }).join('')}
+    </tbody></table></div>`;
+}
+
+const tableCollator = new Intl.Collator('ru', { numeric: true });
+
+export function sortTable(button) {
+  const column = Number(button.dataset.sortColumn);
+  const table = button.closest('table');
+  const header = button.closest('th');
+  const body = table.tBodies[0];
+  const ascending = header.getAttribute('aria-sort') !== 'ascending';
+  const rows = Array.from(body.rows, (row) => ({
+    row, value: JSON.parse(row.dataset.sortValues)[column], order: Number(row.dataset.sortOrder)
+  }));
+  rows.sort((a, b) => {
+    if (a.value == null && b.value == null) return a.order - b.order;
+    if (a.value == null) return 1;
+    if (b.value == null) return -1;
+    const compared = typeof a.value === 'number' && typeof b.value === 'number'
+      ? a.value - b.value : tableCollator.compare(a.value, b.value);
+    return (ascending ? compared : -compared) || a.order - b.order;
+  });
+  table.tHead.querySelector('[aria-sort]')?.removeAttribute('aria-sort');
+  header.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
+  body.append(...rows.map(({ row }) => row));
+}
 export const stat = (title, value, note = '') => `<div class="stat panel">
   <p>${esc(title)}</p><strong>${esc(value)}</strong>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
 

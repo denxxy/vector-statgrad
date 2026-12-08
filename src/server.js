@@ -19,6 +19,7 @@ import { topicLesson } from '../public/lessons.js';
 import { unclassifiedTopic } from './results-xlsx.js';
 import { topics } from './content.js';
 import { fipiExercises, fipiMathExercises } from './fipi-content.js';
+import { attachChat } from './chat.js';
 
 const app = express();
 const aiPrefix = demo && process.env.DEMO_OPENAI_API_KEY ? 'DEMO_OPENAI_' : 'OPENAI_';
@@ -48,6 +49,7 @@ app.use(helmet({
   strictTransportSecurity: process.env.NODE_ENV === 'production' ? undefined : false,
   referrerPolicy: { policy: 'no-referrer' }
 }));
+app.get('/healthz', (_req, res) => res.set('Cache-Control', 'no-store').json({ ok: true }));
 app.use(express.json({ limit: '5mb' }));
 app.use('/api', (req, res, next) => {
   if (['POST', 'PATCH'].includes(req.method) && (!req.body || Array.isArray(req.body))) {
@@ -56,6 +58,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 attachAuth(app);
+attachChat(app, requireUser);
 attachAdmin(app, requireUser);
 
 const student = (req, res, next) => req.user.role === 'student' ? next()
@@ -288,12 +291,13 @@ app.post('/api/exercises/:id', requireUser, student, (req, res) => {
 });
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Страница не найдена.' }));
 app.use('/fonts', express.static(directory('../node_modules/@fontsource-variable/golos-text/files/'), { maxAge: '1d' }));
+app.get('/vendor/markdown-it.mjs', (_req, res) => res.sendFile(directory('../node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs')));
 const iconNames = [
-  'arrow-left', 'book-open', 'calendar-days', 'chart-no-axes-column-increasing', 'chevron-down',
-  'chevron-right', 'circle-alert', 'circle-check', 'circle-help', 'clipboard-check', 'code-xml',
+  'arrow-left', 'arrow-up', 'book-open', 'calendar-days', 'chart-no-axes-column-increasing', 'chevron-down',
+  'chevron-right', 'circle-alert', 'circle-check', 'circle-help', 'clipboard-check', 'code-xml', 'copy',
   'database', 'download', 'ellipsis', 'external-link', 'file-check-2', 'file-text', 'inbox',
-  'key-round', 'layout-dashboard', 'library-big', 'log-out', 'menu', 'pilcrow', 'play', 'shield-check',
-  'sigma', 'sparkles', 'target', 'upload', 'user-plus', 'users-round', 'x'
+  'key-round', 'layout-dashboard', 'library-big', 'log-out', 'menu', 'message-circle', 'paperclip', 'pilcrow', 'play',
+  'settings-2', 'shield-check', 'sigma', 'sparkles', 'square', 'square-pen', 'target', 'upload', 'user-plus', 'users-round', 'x'
 ];
 const sprite = `<svg xmlns="http://www.w3.org/2000/svg">${iconNames.map((name) => {
   const file = readFileSync(directory(`../node_modules/lucide-static/icons/${name}.svg`), 'utf8');
@@ -453,4 +457,21 @@ transaction(() => {
 
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || '127.0.0.1';
-app.listen(port, host, () => console.log(`Вектор · http://${host}:${port} · ${demo ? 'демо' : 'школьная база'}`));
+const server = app.listen(port, host);
+server.once('listening', () => {
+  console.log(`Вектор · http://${host}:${server.address().port} · ${demo ? 'демо' : 'школьная база'}`);
+});
+server.once('error', (error) => {
+  console.error('Не удалось запустить Вектор:', error.code || error.name);
+  process.exitCode = 1;
+});
+
+function shutdown() {
+  process.off('SIGTERM', shutdown);
+  process.off('SIGINT', shutdown);
+  const deadline = setTimeout(() => server.closeAllConnections(), 65_000);
+  deadline.unref();
+  server.close(() => clearTimeout(deadline));
+}
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);

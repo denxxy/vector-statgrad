@@ -1,4 +1,5 @@
-import { aiReport, date, egeResult, empty, esc, heading, icon, labels, logo, panel, primaryResult, table, tag } from './ui.js';
+import { chatFormats, chatPage, chatSettingsForm, chatTools, mountChat } from './chat.js';
+import { aiReport, date, egeResult, empty, esc, heading, icon, labels, logo, panel, primaryResult, sortTable, table, tag } from './ui.js';
 import { exercisePage, fipiPage, preparation, profileMathPage, reportPage, resultsPage, studentHome, topicPage } from './student.js';
 import { importsPage, pupilPage, staffPage, staffWork, userForm, usersPage } from './staff.js';
 
@@ -6,6 +7,7 @@ const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const dialogBody = document.querySelector('#dialog-body');
 const notice = document.querySelector('#notice');
+let disposeChat;
 let session;
 let current;
 let generation = 0;
@@ -20,7 +22,14 @@ const menus = {
   admin: [['school', 'Аналитика школы'], ['attendance', 'График сдачи'],
     ['weak', 'Западающие темы'], ['users', 'Пользователи'], ['import', 'Работы и материалы']]
 };
+for (const items of Object.values(menus)) items.push(['chat', 'ИИ-чат']);
 const homes = { student: 'home', teacher: 'subject', admin: 'school' };
+const navIcons = {
+  home: 'layout-dashboard', results: 'clipboard-check', prepare: 'book-open', schedule: 'calendar-days',
+  subject: 'chart-no-axes-column-increasing', class: 'users-round', weak: 'target',
+  school: 'layout-dashboard', attendance: 'calendar-days', users: 'users-round',
+  import: 'upload', chat: 'message-circle'
+};
 
 async function api(url, data, method) {
   const res = await fetch(url, data === undefined ? {} : {
@@ -36,32 +45,35 @@ async function api(url, data, method) {
 }
 const initials = (name) => name.split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('');
 const navItem = ([id, label], active) => `<a href="/cabinet/${id}" class="nav-link ${id === active ? 'active' : ''}" ${id === active ? 'aria-current="page"' : ''}>
-  ${label}</a>`;
+  ${icon(navIcons[id])}<span>${label}</span></a>`;
 
 function shell(content, active) {
   const user = session.user;
   const items = menus[user.role].filter(([page]) => page !== 'class' || user.headClass);
-  const title = items.find(([id]) => id === active)?.[1] || 'Обзор';
+  const isChat = active === 'chat';
+  const roles = { student: 'Кабинет ученика', teacher: 'Кабинет учителя', admin: 'Кабинет администратора' };
   const roleOptions = Object.entries(labels).map(([role, label]) => `<option value="${role}" ${role === user.role ? 'selected' : ''}>${label}</option>`).join('');
   return `<div class="workspace">
-    <aside class="sidebar ${mobile ? 'open' : ''}" id="sidebar"><a class="brand-link" href="/cabinet/${homes[user.role]}" aria-label="Вектор — на главную">${logo()}</a>
+    <aside class="sidebar ${mobile ? 'open' : ''}" id="sidebar">
+      <div class="sidebar-head"><a class="brand-link" href="/cabinet/${homes[user.role]}" aria-label="Вектор, на главную">${logo()}</a>
+        <button class="icon-button mobile-close" data-action="menu" aria-label="Закрыть меню">${icon('x')}</button></div>
       <nav class="navigation" aria-label="Кабинет">${items.map((item) => navItem(item, active)).join('')}</nav>
       <div class="sidebar-bottom">
-        <button class="nav-link" data-action="help">Помощь</button>
-        <button class="profile" data-action="profile"><span class="avatar">${esc(initials(user.name))}</span><span class="profile-text">
+        <button class="nav-link" data-action="help">${icon('circle-help')}<span>Помощь</span></button>
+        <button class="profile" data-action="profile" aria-label="Профиль"><span class="avatar" aria-hidden="true">${esc(initials(user.name))}</span><span class="profile-text">
           <strong>${esc(user.name)}</strong><small>${user.className ? esc(user.className) + ' класс' : labels[user.role]}</small></span>${icon('ellipsis')}</button>
       </div>
     </aside>
-    ${mobile ? '<button data-action="menu" class="scrim" aria-label="Закрыть меню"></button>' : ''}
-    <div class="workspace-body">
+    ${mobile ? '<div data-action="menu" class="scrim" aria-hidden="true"></div>' : ''}
+    <div class="workspace-body ${isChat ? 'is-chat' : ''}" ${mobile ? 'inert' : ''}>
       <header class="topbar"><div class="breadcrumbs">
         <button class="icon-button mobile-toggle" data-action="menu" aria-label="Меню" aria-controls="sidebar" aria-expanded="${mobile}">${icon('menu')}</button>
-        <strong>${title}</strong></div>
-        <div class="top-controls">${session.demo ? `<label class="demo-switch"><small>Демо</small><span class="sr-only">Демонстрационная роль</span>
-          <select data-role aria-label="Демонстрационная роль">${roleOptions}</select>${icon('chevron-down')}</label>` : `<span class="role-label">${labels[user.role]}</span>`}
+        ${isChat ? '<h1>ИИ-чат</h1>' : `<span class="cabinet-label">${roles[user.role]}</span><strong class="mobile-brand">Вектор</strong>`}</div>
+        <div class="top-controls">${isChat ? chatTools(user.role === 'admin') : ''}${session.demo ? `<label class="demo-switch"><small>Демо</small>
+          <select data-role aria-label="Демонстрационная роль">${roleOptions}</select>${icon('chevron-down')}</label>` : ''}
           <button class="icon-button top-avatar" data-action="profile" aria-label="Профиль"><span class="avatar">${esc(initials(user.name))}</span></button>
         </div></header>
-      <main class="main-content" id="main" tabindex="-1">${content}</main>
+      <main class="${isChat ? 'chat-main' : 'main-content'}" id="main" tabindex="-1">${content}</main>
     </div></div>`;
 }
 
@@ -74,18 +86,20 @@ function login() {
   }[status] || '';
   app.innerHTML = `<div class="auth-layout">
     <main id="main" class="auth-main" tabindex="-1">${logo()}
-      <div class="auth-card"><h1>Вход в кабинет</h1>
-        <a class="button secondary wide" href="/api/mos-profile/start">ФИО и результаты через mos.ru</a>
-        ${message ? `<p class="form-feedback error" role="status">${esc(message)}</p>` : ''}
-        <form class="stack-form" data-form="login"><label class="field">Логин<input name="login" required maxlength="48" autocomplete="username"></label>
+      <div class="auth-card"><div class="auth-heading"><h1>Вход в кабинет</h1><p>Используйте логин, который выдала школа.</p></div>
+        <form class="stack-form login-form" data-form="login"><label class="field">Школьный логин<input name="login" required maxlength="48" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
           <label class="field">Пароль<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
-          <button class="button primary wide">Войти</button><p class="form-feedback" aria-live="polite"></p></form>
-        ${session.meshEnabled ? '<a class="text-link" href="/api/mesh/start">Войти по привязанной записи МЭШ</a>' : ''}
-        ${session.demo ? `<button class="text-link demo-login" data-action="show-demo">Открыть демо-кабинет</button>` : ''}
-        <p class="login-note">Получить доступ или восстановить пароль поможет администратор школы.</p>
+          <p class="form-feedback" aria-live="polite"></p><button class="button primary wide">Войти</button></form>
+        <div class="auth-alternatives">
+          ${message ? `<p class="form-feedback error" role="status">${esc(message)}</p>` : ''}
+          ${session.meshEnabled ? `<a class="button secondary wide" href="/api/mos-profile/start">ФИО и результаты через mos.ru</a>
+            <a class="button secondary wide" href="/api/mesh/start">Войти через МЭШ</a>` : ''}
+          ${session.demo ? `<button class="text-link demo-login" data-action="show-demo">Открыть демо</button>` : ''}
+        </div>
+        <p class="login-note">Забыли пароль? Обратитесь к администратору школы.</p>
       </div>
     </main>
-    <aside class="auth-visual"><h2>СтатГрад в школьном кабинете</h2></aside>
+    <aside class="auth-visual"><div class="auth-visual-copy"><h2>Результаты СтатГрада и подготовка</h2></div></aside>
   </div>`;
 }
 
@@ -151,6 +165,7 @@ async function loadView(route) {
   const user = session.user;
   const { page, id, context, pupil } = route;
   const mode = context === 'class' ? 'class' : 'subject';
+  if (page === 'chat') return { route };
   if (page === 'profile-math') return { route, payload: await api('/api/profile-math') };
   if (page === 'exercise') return { route, payload: await api(`/api/exercises/${id}`) };
   if (page === 'work') return { route, payload: await api(`/api/works/${id}?mode=${mode}`) };
@@ -188,6 +203,7 @@ function paint(view, focusFilter = '') {
   const { page, context } = route;
   let content;
   switch (page) {
+    case 'chat': content = chatPage(user.role); break;
     case 'home': content = studentHome(user, payload, filters); break;
     case 'results': case 'schedule': content = resultsPage(payload, filters, page === 'schedule'); break;
     case 'prepare': content = preparation(payload, extra, filters); break;
@@ -202,11 +218,19 @@ function paint(view, focusFilter = '') {
     default: content = staffPage(user, payload, filters, page);
   }
   app.innerHTML = shell(content, activePage(route));
+  if (page === 'chat') disposeChat = mountChat(app, (reset) => {
+    modal('Начать новый чат?', `<p>Текущая переписка будет удалена.</p><div class="form-actions dialog-actions">
+      <button class="button secondary" type="button" data-action="close-dialog" autofocus>Отмена</button>
+      <button class="button primary" type="button" data-confirm-chat>Начать новый чат</button></div>`);
+    dialogBody.querySelector('[data-confirm-chat]').onclick = () => { dialog.close(); reset(); };
+  });
   restoreChecklist(app);
   if (focusFilter) document.querySelector(`select[name="${focusFilter}"]`)?.focus({ preventScroll: true });
 }
 
 async function refresh({ reset = true, focus = false } = {}) {
+  disposeChat?.();
+  disposeChat = undefined;
   const version = ++generation;
   if (!session.user) { login(); return; }
   if (session.user.mustChange) { forcedPassword(); return; }
@@ -237,6 +261,7 @@ async function refresh({ reset = true, focus = false } = {}) {
   }
 }
 function goHome(user) {
+  hideNotice();
   session.user = user;
   filters = {};
   current = undefined;
@@ -259,8 +284,12 @@ function feedback(form, message, tone = 'error') {
   const area = form.querySelector('.form-feedback');
   if (area) { area.textContent = message; area.className = 'form-feedback ' + tone; }
 }
-function toast(message, error = false) {
+function hideNotice() {
   clearTimeout(noticeTimer);
+  notice.hidden = true;
+}
+function toast(message, error = false) {
+  hideNotice();
   notice.classList.toggle('toast-error', error);
   notice.innerHTML = icon(error ? 'circle-alert' : 'circle-check') + '<span>' + esc(message) + '</span>';
   notice.hidden = false;
@@ -284,9 +313,17 @@ window.addEventListener('popstate', () => {
   if (session && current?.path !== location.pathname + location.search) refresh({ focus: true });
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && mobile && !dialog.open) document.querySelector('.mobile-toggle')?.click();
+  if (event.key === 'Escape' && mobile && !dialog.open) document.querySelector('.mobile-close')?.click();
+});
+matchMedia('(max-width: 880px)').addEventListener('change', (event) => {
+  if (!event.matches && mobile) document.querySelector('.mobile-close')?.click();
 });
 document.addEventListener('click', async (event) => {
+  const sortButton = event.target.closest('button[data-sort-column]');
+  if (sortButton) {
+    sortTable(sortButton);
+    return;
+  }
   if (event.target.closest('.skip')) {
     event.preventDefault();
     document.querySelector('#main')?.focus();
@@ -295,9 +332,11 @@ document.addEventListener('click', async (event) => {
   const link = event.target.closest('a[href^="/cabinet/"]');
   if (link && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) {
     event.preventDefault();
-    if (location.pathname !== link.pathname || location.search !== link.search) {
-      history.pushState(null, '', link.pathname + link.search);
+    if (location.pathname === link.pathname && location.search === link.search && current?.route.page === 'chat') {
+      if (mobile) document.querySelector('.mobile-close')?.click();
+      return;
     }
+    if (location.pathname !== link.pathname || location.search !== link.search) history.pushState(null, '', link.pathname + link.search);
     if (session) refresh({ focus: true });
     return;
   }
@@ -322,10 +361,11 @@ document.addEventListener('click', async (event) => {
       mobile = !mobile;
       const sidebar = document.querySelector('#sidebar');
       sidebar.classList.toggle('open', mobile);
+      document.querySelector('.workspace-body').inert = mobile;
       const toggle = document.querySelector('.mobile-toggle');
       toggle?.setAttribute('aria-expanded', String(mobile));
       document.querySelector('.scrim')?.remove();
-      if (mobile) sidebar.insertAdjacentHTML('afterend', '<button class="scrim" data-action="menu" aria-label="Закрыть меню"></button>');
+      if (mobile) sidebar.insertAdjacentHTML('afterend', '<div class="scrim" data-action="menu" aria-hidden="true"></div>');
       (mobile ? sidebar.querySelector('.nav-link') : toggle)?.focus();
       break;
     }
@@ -344,10 +384,22 @@ document.addEventListener('click', async (event) => {
       break;
     }
     case 'password-form': modal('Смена пароля', passwordForm()); break;
+    case 'close-dialog': dialog.close(); break;
+    case 'chat-formats': modal('Форматы файлов', chatFormats); break;
+    case 'chat-settings':
+      if (button.dataset.busy) break;
+      button.dataset.busy = 'true';
+      try {
+        const settings = await api('/api/admin/chat');
+        if (button.isConnected) modal('API ИИ-чата', chatSettingsForm(settings));
+      } catch (error) { toast(error.message, true); }
+      finally { delete button.dataset.busy; }
+      break;
     case 'logout':
       try {
         await api('/api/logout', {});
         dialog.close();
+        hideNotice();
         session.user = null;
         current = undefined;
         sessionStorage.setItem('vector-logged-out', '1');
@@ -368,6 +420,13 @@ document.addEventListener('click', async (event) => {
 });
 document.addEventListener('change', async (event) => {
   const target = event.target;
+  const userForm = target.closest('form[data-form="user"]');
+  if (userForm && target.name === 'role') {
+    for (const fields of userForm.querySelectorAll('[data-user-role]')) {
+      fields.hidden = fields.disabled = fields.dataset.userRole !== target.value;
+    }
+    return;
+  }
   if (target.matches('[data-review-item]')) {
     try {
       const key = checklistKey(target);
@@ -425,6 +484,13 @@ document.addEventListener('submit', async (event) => {
         else dialog.close();
         toast('Пароль изменён.');
         break;
+      case 'chat-settings': {
+        const reset = submit?.value === 'reset';
+        await api('/api/admin/chat', reset ? { endpoint: '' } : { ...data, clearKey: data.clearKey === 'on' }, 'PATCH');
+        if (form.isConnected && dialog.open) dialog.close();
+        toast(reset ? 'Серверные настройки восстановлены.' : 'Настройки API сохранены.');
+        break;
+      }
       case 'exercise': {
         const result = await api('/api/exercises/' + form.dataset.id, { answer: data.answer });
         feedback(form, result.correct ? 'Верно. ' + result.hint : 'Попробуйте ещё раз. ' + result.hint, result.correct ? 'success' : 'error');
@@ -448,7 +514,7 @@ document.addEventListener('submit', async (event) => {
         break;
       }
       case 'user': {
-        const scopes = data.scopes.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+        const scopes = (data.scopes || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
           const [className, subject] = line.split(':').map((part) => part.trim());
           if (!className || !subject) throw new Error('Укажите класс и предмет через двоеточие.');
           return { className, subject };
