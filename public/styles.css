@@ -642,6 +642,7 @@ dialog::backdrop { background: #18274666; }
   .stat { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; padding-inline: var(--panel-pad); }
   .stat + .stat { border-inline-start: 0; border-top: 1px solid var(--line); }
   .stat small { grid-column: 1 / -1; }
+  .demo-switch small { display: none; }
   .is-chat .topbar { gap: 4px; }
   .is-chat .breadcrumbs { gap: 2px; }
   .is-chat .demo-switch select { max-width: 103px; }
