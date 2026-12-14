@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { workbookSubject } from './subjects.js';
 import { parse } from 'csv-parse/sync';
 import { all, get, localHash, run, transaction } from './db.js';
 import { meshBinding, publicUser } from './auth.js';
@@ -75,6 +76,9 @@ export function attachAdmin(app, requireUser) {
         const classOverride = text(req.body.classOverride, 25);
         if (classOverride && !workbookClassPattern.test(classOverride)) throw new Error('В поле класса укажите номер и буквы, например 11Б.');
         const workbook = await readResultsWorkbook(req.body.xlsx, classOverride);
+        if (!req.accessCurrent()) return fail(res, 'Права доступа изменились. Обновите страницу.', 409);
+        workbook.subject = text(req.body.subjectOverride) || workbook.subject ||
+          workbookSubject(workbook.title, text(req.body.fileName, 255));
         const result = transaction(() => importWorkbook(req.user, workbook, preview), { preview });
         return res.json(result);
       } catch (error) {
@@ -327,7 +331,8 @@ function publishMarks(workId, userId, marks, topics) {
 
 function fitExpected(workId, minimum = 0) {
   const submitted = get('SELECT COUNT(DISTINCT user_id) AS n FROM marks WHERE work_id=?', workId).n;
-  const expected = Math.max(minimum, submitted);
+  const pending = get('SELECT COUNT(*) AS n FROM pending.results WHERE work_code=(SELECT code FROM works WHERE id=?)', workId).n;
+  const expected = Math.max(minimum, submitted + pending);
   run('UPDATE works SET expected=? WHERE id=? AND expected<?', expected, workId, expected);
 }
 
@@ -362,16 +367,9 @@ export function reconcilePending(classes = new Set(all('SELECT DISTINCT class_ke
 }
 
 function importWorkbook(actor, { title, date, className, subject: suppliedSubject, tasks, pupils }, preview) {
-  const subjects = [
-    ['Математика', /математик[а-яё]*/iu],
-    ['Русский язык', /русск[а-яё]+\s+язык/iu],
-    ['Информатика', /информатик[а-яё]*/iu]
-  ];
-  const matches = subjects.filter(([, pattern]) => pattern.test(title));
-  if (!suppliedSubject && matches.length !== 1) throw new Error('Заполните поле «Предмет» над таблицей результатов.');
   const knownSubject = suppliedSubject && all('SELECT subject FROM topics UNION SELECT subject FROM works')
     .find((row) => row.subject.toLocaleLowerCase('ru') === suppliedSubject.toLocaleLowerCase('ru'));
-  const subject = knownSubject?.subject || suppliedSubject || matches[0][0];
+  const subject = knownSubject?.subject || suppliedSubject;
   const normalizedClass = classKey(className);
   const roster = classRoster(normalizedClass);
   const classes = new Set(roster.map((user) => user.class_name));

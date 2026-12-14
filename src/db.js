@@ -95,6 +95,17 @@ CREATE TABLE IF NOT EXISTS chat_provider (
   id INTEGER PRIMARY KEY CHECK(id = 1),
   endpoint TEXT NOT NULL, model TEXT NOT NULL, api_key TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_threads (
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, updated_at INTEGER NOT NULL, scope TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS chat_owner ON chat_threads(user_id, updated_at DESC);
+CREATE TABLE IF NOT EXISTS chat_turns (
+  id INTEGER PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+  question TEXT NOT NULL, answer TEXT NOT NULL, cabinet INTEGER NOT NULL,
+  details TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_turn_order ON chat_turns(thread_id, id DESC);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, actor INTEGER NOT NULL REFERENCES users(id),
   at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, operation TEXT NOT NULL

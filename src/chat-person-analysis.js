@@ -3,7 +3,7 @@ import { all } from './db.js';
 import { report } from './analytics.js';
 import { comparableName } from './names.js';
 import { pupilWorkGroups, userText, wantsPupilList } from './chat-pupils.js';
-import { date, mean, pct, primaryResult } from '../public/ui.js';
+import { date, mean } from '../public/ui.js';
 
 const aliasKey = randomBytes(32);
 const terms = (text) => text.toLocaleLowerCase('ru').replaceAll('ё', 'е').match(/\p{L}+(?:-\p{L}+)*/gu) || [];
@@ -11,7 +11,7 @@ const pupilKey = (person, className) => person.userId
   ? `user:${person.userId}` : `pending:${className}:${comparableName(person.name)}`;
 const aliasFor = (viewer, key) => 'P-' + createHmac('sha256', aliasKey).update(`${viewer}:${key}`).digest('hex').slice(0, 12);
 const analysisWords = /статград|результат|балл|оценк|ученик|написа|набрал|сравни|успева|ошиб|сложн|прогресс|динамик|повторить|подтянуть|неуда|провалил|справил|задани|разбери|анализ|расскажи\s+(?:о|про)\s+|(?:а|как)\s+у\s+|что\s+(?:там\s+)?по\s+/iu;
-const followupWords = /^(?:а\s+|по\s+нему|по\s+ней|у\s+него|у\s+не[её]|почему|что\s+повторить)|\bP-[a-f0-9]{12}\b|(?<!\p{L})(?:он|она|ему|ей|его|е[её]|динамика|рекомендации)(?!\p{L})/iu;
+const followupWords = /^(?:вторичн|первичн|а\s+|по\s+нему|по\s+ней|у\s+него|у\s+не[её]|почему|что\s+повторить)|\bP-[a-f0-9]{12}\b|(?<!\p{L})(?:он|она|ему|ей|его|е[её]|динамика|рекомендации)(?!\p{L})/iu;
 const visibleNameText = (row) => row.name || row.nameKey || '';
 
 function nameForms(word) {
@@ -217,7 +217,7 @@ export function readPersonStatistics(user, entries, messages, query, named) {
       const matched = matchedByKey.get(key);
       const alias = matched?.alias || aliasFor(user.id, key);
       identities.set(alias, { alias, name: matched?.name || person.name });
-      return { alias, score: person.score, earned: person.earned, maximum: person.maximum };
+      return { alias, ege: person.ege, score: person.score, earned: person.earned, maximum: person.maximum };
     });
     const taskScores = requestedTasks.size ? people.flatMap((person, index) => {
       const selectedTasks = taskDetails(person, work).filter(({ number }) => requestedTasks.has(String(number)));
@@ -238,7 +238,7 @@ export function readPersonStatistics(user, entries, messages, query, named) {
     return {
       ...titleFor(work), direction: table.direction, participation: { submitted: stats.submitted, expected: work.expected, pending: stats.pending },
       classStats: { average: stats.average, median: stats.median, minimum: stats.minimum, maximum: stats.maximum,
-        distribution: stats.distribution, primaryAverage: stats.primaryAverage, egeAverage: stats.egeAverage },
+        distribution: stats.distribution, primaryAverage: stats.primaryAverage, primaryMaximum: stats.primaryMaximum, egeAverage: stats.egeAverage },
       selectedResults: scoreSummary(people), totalCompared: allPupils.length,
       scores: scores.slice(0, 80), totalScores: scores.length,
       topics: topicTotals(tasks), tasks: chosenTasks(tasks, requestedTasks, 24).map(({ number, topic, score, full, partial, zero, total }) =>
@@ -312,34 +312,6 @@ export function readPersonStatistics(user, entries, messages, query, named) {
     redact: selected, statistics: fullStats,
     sources: ambiguous ? [] : [...new Map(sources.map((source) => [source.href, source])).values()].slice(0, 6)
   };
-}
-
-export function localPersonAnalysis({ statistics: data }) {
-  if (data.ambiguous) return 'Нашёл несколько учеников с таким именем. Уточните класс или полное имя, чтобы выбрать нужные результаты.';
-  if (data.unresolved || !data.totalResults) return 'В доступных работах по этому запросу нет индивидуальных результатов. Уточните имя, класс или дату.';
-  if (data.named) return data.profiles.slice(0, 4).map((person) => {
-    const latest = person.works[0];
-    const difference = latest.difference == null ? '' : ` Среднее по работе — ${pct(latest.classAverage)}, разница — ${latest.difference > 0 ? '+' : ''}${latest.difference} п. п.`;
-    const topics = person.weakestTopics.slice(0, 3).map(({ topic, score }) => `${topic} (${pct(score)})`).join(', ');
-    const dynamics = person.change == null ? '' : ` По крайним работам по одному предмету: ${pct(person.earliest.score)} → ${pct(person.latest.score)}.`;
-    const requested = person.requestedTaskTotals?.slice(0, 6).map(({ number, subject, earned, maximum }) =>
-      `№ ${number} (${subject}): ${primaryResult(earned, maximum)} баллов`).join(', ');
-    const lowest = person.lowestTaskScores.slice(0, 3).map(({ number, subject, score }) =>
-      `№ ${number} (${subject}, ${pct(score)})`).join(', ');
-    return [`### [[${person.alias}]]`,
-      `Работ с результатами: ${person.totalWorks}. Среднее выполнение — ${pct(person.ownScores.average)}. Последняя работа (${date(latest.date, 'long')}): ${primaryResult(latest.earned, latest.maximum)} баллов, ${pct(latest.score)}.${difference}${dynamics}`,
-      requested && `**Баллы по указанным заданиям**\n\n${requested}.`,
-      topics ? `**Темы с наибольшей долей потерянных баллов**\n\n${topics}.` :
-        lowest && `**Задания с наибольшей долей потерянных баллов**\n\n${lowest}.`
-    ].filter(Boolean).join('\n\n');
-  }).join('\n\n');
-  const groups = data.cohort.slice(0, 4).filter(({ scores }) => scores.length).map(({ className, scores, classStats }) => {
-    const first = scores[0];
-    return `- **${className}** · [[${first.alias}]] — ${primaryResult(first.earned, first.maximum)} баллов (${pct(first.score)}). Среднее по работе — ${pct(classStats.average)}.`;
-  });
-  const topics = data.reviewedTopics.filter(({ score }) => score < 100).slice(0, 3).map(({ topic, score }) => `${topic} (${pct(score)})`);
-  return [`### Индивидуальные результаты\n\nУчтено ${data.totalResults} результатов по ${data.totalWorks} работам.`,
-    groups.join('\n'), topics.length ? `**Темы с наибольшей долей потерянных баллов по работам**\n\n${topics.join(', ')}.` : ''].filter(Boolean).join('\n\n');
 }
 
 export function redactNames(messages, selected) {

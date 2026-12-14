@@ -1,3 +1,4 @@
+import { reportForm, openReports } from './feedback.js';
 import { chatFormats, chatPage, chatSettingsForm, chatTools, mountChat } from './chat.js';
 import { aiReport, date, egeResult, empty, esc, heading, icon, labels, logo, panel, primaryResult, sortTable, table, tag } from './ui.js';
 import { exercisePage, fipiPage, preparation, profileMathPage, reportPage, resultsPage, studentHome, topicPage } from './student.js';
@@ -59,6 +60,8 @@ function shell(content, active) {
         <button class="icon-button mobile-close" data-action="menu" aria-label="Закрыть меню">${icon('x')}</button></div>
       <nav class="navigation" aria-label="Кабинет">${items.map((item) => navItem(item, active)).join('')}</nav>
       <div class="sidebar-bottom">
+        ${user.role === 'admin' ? `<button class="nav-link" data-action="reports">${icon('inbox')}<span>Обращения</span></button>` : ''}
+        <button class="nav-link" data-action="report-bug">${icon('circle-alert')}<span>Сообщить об ошибке</span></button>
         <button class="nav-link" data-action="help">${icon('circle-help')}<span>Помощь</span></button>
         <button class="profile" data-action="profile" aria-label="Профиль"><span class="avatar" aria-hidden="true">${esc(initials(user.name))}</span><span class="profile-text">
           <strong>${esc(user.name)}</strong><small>${user.className ? esc(user.className) + ' класс' : labels[user.role]}</small></span>${icon('ellipsis')}</button>
@@ -84,11 +87,16 @@ function login() {
     'mesh-error': 'Не удалось войти через МЭШ. Попробуйте ещё раз.',
     'mesh-unlinked': 'Учётная запись МЭШ ещё не привязана. Свяжитесь с администратором школы.'
   }[status] || '';
-  app.innerHTML = `<div class="auth-layout">
-    <main id="main" class="auth-main" tabindex="-1">${logo()}
-      <div class="auth-card"><div class="auth-heading"><h1>Вход в кабинет</h1><p>Используйте логин, который выдала школа.</p></div>
-        <form class="stack-form login-form" data-form="login"><label class="field">Школьный логин<input name="login" required maxlength="48" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
-          <label class="field">Пароль<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+  app.innerHTML = `<div class="auth-layout material-login">
+    <section class="intro"><strong>ВЕКТОР　 /　 ШКОЛЬНАЯ АНАЛИТИКА</strong>
+      <h2>Каждая работа —<br>шаг вперёд</h2>
+      <p>Следите за результатами класса и отмечайте темы, к которым стоит вернуться.</p>
+      <div class="columns" aria-hidden="true">${'<i></i>'.repeat(7)}</div>
+    </section>
+    <main id="main" class="auth-main" tabindex="-1">
+      <div class="auth-card">${logo()}<div class="auth-heading"><h1>Вход в кабинет</h1><p>Используйте логин, который выдала школа.</p></div>
+        <form class="stack-form login-form" data-form="login"><label class="field">Школьный логин<input name="login" placeholder="Введите логин" required maxlength="48" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+          <label class="field">Пароль<input name="password" placeholder="Введите пароль" type="password" required maxlength="128" autocomplete="current-password"></label>
           <p class="form-feedback" aria-live="polite"></p><button class="button primary wide">Войти</button></form>
         <div class="auth-alternatives">
           ${message ? `<p class="form-feedback error" role="status">${esc(message)}</p>` : ''}
@@ -99,7 +107,6 @@ function login() {
         <p class="login-note">Забыли пароль? Обратитесь к администратору школы.</p>
       </div>
     </main>
-    <aside class="auth-visual"><div class="auth-visual-copy"><h2>Результаты СтатГрада и подготовка</h2></div></aside>
   </div>`;
 }
 
@@ -218,12 +225,7 @@ function paint(view, focusFilter = '') {
     default: content = staffPage(user, payload, filters, page);
   }
   app.innerHTML = shell(content, activePage(route));
-  if (page === 'chat') disposeChat = mountChat(app, (reset) => {
-    modal('Начать новый чат?', `<p>Текущая переписка будет удалена.</p><div class="form-actions dialog-actions">
-      <button class="button secondary" type="button" data-action="close-dialog" autofocus>Отмена</button>
-      <button class="button primary" type="button" data-confirm-chat>Начать новый чат</button></div>`);
-    dialogBody.querySelector('[data-confirm-chat]').onclick = () => { dialog.close(); reset(); };
-  });
+  if (page === 'chat') disposeChat = mountChat(app, { accountId: user.id, api, modal, dialog, dialogBody });
   restoreChecklist(app);
   if (focusFilter) document.querySelector(`select[name="${focusFilter}"]`)?.focus({ preventScroll: true });
 }
@@ -369,6 +371,14 @@ document.addEventListener('click', async (event) => {
       (mobile ? sidebar.querySelector('.nav-link') : toggle)?.focus();
       break;
     }
+    case 'report-bug':
+      if (mobile) document.querySelector('.mobile-close')?.click();
+      modal('Сообщить об ошибке', reportForm(current?.route.page));
+      break;
+    case 'reports':
+      if (mobile) document.querySelector('.mobile-close')?.click();
+      openReports({ modal, dialogBody, api });
+      break;
     case 'help':
       modal('Помощь', `<div class="help-content"><p>Данные работ и расписание загружает администратор.</p>
       <p>За новым паролем, изменением класса или привязкой МЭШ обратитесь к администратору школы.</p>
@@ -439,6 +449,11 @@ document.addEventListener('change', async (event) => {
   if (resultsForm && target.matches('input[type="file"]')) {
     resultsForm.querySelector('[data-xlsx-options]').hidden = !/\.xlsx$/i.test(target.files[0]?.name || '');
     resultsForm.elements.classOverride.value = '';
+    if (resultsForm.elements.subjectOverride) resultsForm.elements.subjectOverride.value = '';
+  }
+  if (resultsForm) {
+    feedback(resultsForm, '');
+    resultsForm.querySelector('[data-import-work]').hidden = true;
   }
   if (target.matches('[data-filter]') && current) {
     filters[target.name] = target.value;
@@ -466,6 +481,12 @@ document.addEventListener('submit', async (event) => {
   try {
     const data = Object.fromEntries(new FormData(form));
     switch (form.dataset.form) {
+      case 'report-bug': {
+        const result = await api('/api/feedback', data);
+        if (form.isConnected && dialog.open) dialog.close();
+        toast(`Обращение №${result.id} отправлено администратору.`);
+        break;
+      }
       case 'fipi-find': {
         const code = data.code.toUpperCase();
         const { level, codes } = current.payload;
@@ -544,13 +565,18 @@ document.addEventListener('submit', async (event) => {
             reader.onerror = () => reject(new Error('Не удалось прочитать файл.'));
             reader.readAsDataURL(data.file);
           }) } : { csv: await data.file.text() };
-          const result = await api('/api/admin/results', { ...contents, preview, ...(isXlsx ? { classOverride: data.classOverride } : {}) });
+          if (isXlsx) {
+            contents.classOverride = data.classOverride;
+            contents.subjectOverride = data.subjectOverride;
+            contents.fileName = data.file.name;
+          }
+          const result = await api('/api/admin/results', { ...contents, preview });
           if (!preview) {
             form.reset();
             form.querySelector('[data-xlsx-options]').hidden = true;
           }
           const totals = isXlsx
-            ? `${result.work.className}, ${date(result.work.date, 'long')}. Учеников ${result.pupils}, заданий ${result.tasks}, оценок ${result.rows}. ${preview ? 'Будет привязано' : 'Привязано'} ${result.linked}. ${preview ? 'Будет ожидать привязки' : 'Ожидает привязки'} ${result.pending}.`
+            ? `${result.work.subject}, ${result.work.className}, ${date(result.work.date, 'long')}. Учеников ${result.pupils}, заданий ${result.tasks}, оценок ${result.rows}. ${preview ? 'Будет привязано' : 'Привязано'} ${result.linked}. ${preview ? 'Будет ожидать привязки' : 'Ожидает привязки'} ${result.pending}.`
             : `Работ ${result.works}, оценок ${result.rows}.`;
           if (isXlsx && !preview && form.isConnected) {
             current.extra.count = result.pendingTotal;
@@ -606,3 +632,17 @@ try {
 } catch (error) {
   app.innerHTML = `<main id="main" class="boot">${logo()}${empty(error.message)}<a class="button primary" href="/">Повторить загрузку</a></main>`;
 }
+
+document.addEventListener('click', event => {
+  const subject = event.target.closest('[data-pick-subject]');
+  if (subject) {
+    const select = document.querySelector('select[data-filter][name="subject"]');
+    select.value = subject.dataset.pickSubject;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const toggle = event.target.closest('[data-series]');
+  if (!toggle) return;
+  const panel = toggle.closest('.staff-chart');
+  panel.querySelectorAll('[data-series]').forEach(b => b.setAttribute('aria-pressed',String(b===toggle)));
+  panel.querySelectorAll('[data-plot]').forEach(plot => plot.hidden = plot.dataset.plot !== toggle.dataset.series);
+});

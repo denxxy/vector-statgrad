@@ -1,3 +1,4 @@
+import { writePolicy, sameAccess } from './write-policy.js';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import * as oidc from 'openid-client';
@@ -84,10 +85,13 @@ export function attachAuth(app) {
   });
   attachMosAuth(app);
   app.use('/api', (req, res, next) => {
-    req.user = get(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
+    const loadUser = () => get(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
       WHERE s.token=? AND s.expires>? AND u.active=1`, lookup(req), Date.now());
+    req.user = loadUser();
+    req.accessCurrent = () => sameAccess(req.user, loadUser());
     next();
   });
+  app.use('/api', writePolicy);
 
   app.get('/api/session', (req, res) => {
     if (demo && !req.user && req.query.preview === '1') {
@@ -136,6 +140,7 @@ export function attachAuth(app) {
       return res.status(400).json({ error: 'Текущий пароль введён неверно.' });
     }
     if (current === password) return res.status(400).json({ error: 'Укажите новый пароль.' });
+    if (!req.accessCurrent()) return res.status(409).json({ error: 'Войдите заново.' });
     const updated = transaction(() => {
       const result = run('UPDATE users SET password=?,must_change=0 WHERE id=? AND password=?',
         localHash(password), req.user.id, req.user.password);

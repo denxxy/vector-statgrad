@@ -34,6 +34,7 @@ test('chat analyzes scoped individual and aggregate results through the model', 
   const app = express();
   app.use(express.json());
   attachChat(app, (req, res, next) => {
+    req.accessCurrent = () => true;
     req.user = get('SELECT * FROM users WHERE role=? ORDER BY id LIMIT 1', req.headers['x-test-role']);
     next();
   });
@@ -66,9 +67,9 @@ test('chat analyzes scoped individual and aggregate results through the model', 
   const facts = JSON.parse(system.split('\n\n').find((section) => section.startsWith('[{"resource":')));
   const profile = facts[0].result.profiles[0];
   assert.equal(profile.totalWorks, 4);
-  assert.equal(profile.change, 21);
-  assert.deepEqual(profile.works.map(({ score }) => score), [76, 71, 25, 55]);
-  assert.ok(profile.works.every(({ classAverage, tasks }) => classAverage != null && tasks.length));
+  assert.equal(profile.changePercentagePoints, 21);
+  assert.deepEqual(profile.works.map(({ completionPercent }) => completionPercent), [76, 71, 25, 55]);
+  assert.ok(profile.works.every(({ classAveragePercent, tasks }) => classAveragePercent != null && tasks.length));
   assert.equal(result.pupilIdentities[0].name, 'Анна Смирнова');
   assert.ok(result.pupilTables.some(({ rows }) => rows.some(({ pending, score }) => pending && score === 25)));
   assert.match(result.answer, /55% → 76%/u);
@@ -89,8 +90,10 @@ test('chat analyzes scoped individual and aggregate results through the model', 
   upstreamFailure = true;
   const question = 'Сколько баллов у Анны Смирновой по заданию № 2?';
   const offline = await (await chat(question)).json();
-  assert.match(offline.answer, /Баллы по указанным заданиям/u);
+  assert.ok(offline.error);
+  assert.equal(offline.answer,undefined);
   const partial = await (await chat(question, { stream: true })).text();
   assert.match(partial, /"delta":"Частичный ответ"/u);
-  assert.match(partial, /"replace":"[\s\S]*Баллы по указанным заданиям[\s\S]*"done":true/u);
+  assert.match(partial, /"error":/);
+  assert.doesNotMatch(partial, /"replace"|"done":true/);
 });

@@ -71,8 +71,8 @@ export const workSource = ({ work, mode }, user) => source(work.title + ', ' + d
   '/cabinet/work/' + work.id + (user.role === 'student' ? '' : '/' + mode));
 const compactWork = ({ id, code, title, subject, date, className }) => ({ id, code, title, subject, date, className });
 const detail = (data) => data && ({
-  earned: data.earned, maximum: data.maximum, score: data.score, ege: data.ege?.value,
-  tasks: data.items.slice(0, 40).map(({ number, topic, earned, maximum }) => ({ number, topic, earned, maximum })),
+  earned: data.earned, maximum: data.maximum, score: data.score, ege: data.ege,
+  tasks: data.items.slice(0, 60).map(({ number, topic, earned, maximum }) => ({ number, topic, earned, maximum })),
   review: data.topics.slice(0, 10)
 });
 
@@ -84,7 +84,10 @@ function summaries(user, selected) {
     for (const mode of ['subject', 'class']) {
       if (!selected.some((entry) => entry.mode === mode)) continue;
       for (const work of staffDashboard(user, mode).works) {
-        summary.set(work.id, { average: work.average, submitted: work.submitted, expected: work.expected });
+        if (!selected.some(entry => entry.work.id === work.id)) continue;
+        const stats = work.submitted ? workStatistics(work).stats : null;
+        summary.set(work.id, { average: work.average, submitted: work.submitted, expected: work.expected,
+          primaryAverage: stats?.primaryAverage, primaryMaximum: stats?.primaryMaximum, egeAverage: stats?.egeAverage });
       }
     }
   }
@@ -104,7 +107,7 @@ function workDetails(user, entry, sources) {
   sources.push(workSource(entry, user));
   if (user.role === 'student') return { work: compactWork(work), result: detail(report(user, work)) };
   const { stats, tasks } = workStatistics(work);
-  return { work: compactWork(work), stats, tasks: tasks.slice(0, 40).map(({ number, topic, score, full, partial, zero, total }) =>
+  return { work: compactWork(work), stats, tasks: tasks.slice(0, 60).map(({ number, topic, score, full, partial, zero, total }) =>
     ({ number, topic, score, full, partial, zero, total })) };
 }
 
@@ -134,7 +137,9 @@ function statistics(user, candidates, sources) {
       item.maximum += maximum;
       topics.set(topic, item);
     }
-    results.push({ ...compactWork(work), score, submitted, pending, expected });
+    results.push({ ...compactWork(work), score, submitted, pending, expected,
+      ...(own ? { earned: result.earned, maximum: result.maximum, ege: result.ege }
+        : { primaryAverage: result.stats.primaryAverage, primaryMaximum: result.stats.primaryMaximum, egeAverage: result.stats.egeAverage }) });
     if (sources.length < 6) sources.push(workSource(entry, user));
   }
   const sorted = results.sort((a, b) => a.date.localeCompare(b.date));

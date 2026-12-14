@@ -8,7 +8,10 @@ const scoresSQL = `SELECT m.work_id AS workId, m.user_id AS userId, u.name, SUM(
   SUM(m.maximum) AS maximum FROM marks m JOIN users u ON u.id=m.user_id`;
 const reportSQL = `SELECT m.number, m.earned, m.maximum, t.id AS topicId, t.name AS topic
   FROM marks m JOIN topics t ON t.id=m.topic_id WHERE m.work_id=? AND m.user_id=?
-  ORDER BY CAST(m.number AS INTEGER), m.number`;
+  ORDER BY m.number GLOB 'УЧ *', m.number GLOB '[АВСК][0-9]*',
+    CASE WHEN m.number GLOB '[АВСК][0-9]*' THEN SUBSTR(m.number, 1, 1) END,
+    CAST(LTRIM(m.number, 'АВСКУЧ ') AS INTEGER),
+    CAST(SUBSTR(m.number, INSTR(m.number, ' К') + 2) AS INTEGER), m.number`;
 
 export const testWorkCode = 'TEST-AI-MATH';
 export const testLogins = Object.freeze({ student: 'test-student', teacher: 'test-teacher' });

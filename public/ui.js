@@ -83,14 +83,22 @@ export function sortTable(button) {
   header.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
   body.append(...rows.map(({ row }) => row));
 }
-export const stat = (title, value, note = '') => `<div class="stat panel">
-  <p>${esc(title)}</p><strong>${esc(value)}</strong>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+function sparkline(values) {
+  const data = values.slice(-12).filter(Number.isFinite);
+  if (data.length < 2) return '';
+  const min = Math.min(...data), range = Math.max(...data) - min;
+  const points = data.map((v,i) => [3+i*104/(data.length-1),range ? 33-(v-min)*29/range : 18]);
+  return `<svg class="mini-line" aria-hidden="true" viewBox="0 0 110 37"><polyline points="${points.join(' ')}" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+export const stat = (title, value, note = "", symbol = "", trend = []) => `<div class="stat panel">
+  ${sparkline(trend)}<p>${symbol ? icon(symbol) : ""}${esc(title)}</p><strong>${esc(value)}</strong>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
 
 export function chart(series, { bars = false, label = 'Динамика' } = {}) {
   if (!series.length) return empty('График появится после загрузки результатов.');
   const points = series.slice(-12);
+  const compact = points.length <= 6 && label !== 'Динамика';
   const xStart = 58;
-  const xEnd = 675;
+  const xEnd = compact ? 452 : 675;
   const yStart = 15;
   const yEnd = 151;
   const band = (xEnd - xStart) / points.length;
@@ -103,9 +111,9 @@ export function chart(series, { bars = false, label = 'Динамика' } = {})
     return result + ` C${midpoint},${ys[i - 1]} ${midpoint},${ys[i]} ${x},${ys[i]}`;
   }, '');
   const desc = points.map((item) => `${item.label} — ${pct(item.value)}${item.detail ? ', ' + item.detail : ''}`).join('; ');
-  return `<div class="chart">
-  <svg viewBox="0 0 704 185" role="img" aria-label="${esc(label + '. ' + desc)}">
-  ${[100, 50, 0].map((p) => {
+  return `<div class="chart ${compact ? 'compact' : ''}">
+  <svg viewBox="0 -22 ${xEnd+29} 217" role="img" aria-label="${esc(label + '. ' + desc)}">
+  ${[100, 75, 50, 25, 0].map((p) => {
     const y = yEnd - p * (yEnd - yStart) / 100;
     return `<line x1="${xStart}" y1="${y}" x2="${xEnd}" y2="${y}" class="gridline"></line>
       <text x="0" y="${y + 4}" class="axis-mark">${p}%</text>`;
@@ -113,8 +121,8 @@ export function chart(series, { bars = false, label = 'Динамика' } = {})
   ${bars ? points.map((p, i) => `<rect x="${xs[i] - Math.min(20, band * .3)}" y="${ys[i]}" width="${Math.min(40, band * .6)}" height="${Math.max(1, yEnd - ys[i])}" rx="5" class="chart-bar"><title>${esc(p.label + ' · ' + (p.detail || pct(p.value)))}</title></rect>`).join('')
     : `<path d="${path} L${xs.at(-1)},${yEnd} L${xs[0]},${yEnd} Z" class="trend-area"></path>
       <path d="${path}" class="trend"></path>
-      ${points.map((p, i) => `<circle class="point ${i === points.length - 1 ? 'last' : ''}" cx="${xs[i]}" cy="${ys[i]}" r="4.3"><title>${esc(p.label + ' · ' + pct(p.value))}</title></circle>`).join('')}`}
-  ${points.map((p, i) => points.length > 7 && i % 2 && i !== points.length - 1 ? '' :
+      ${points.map((p, i) => `<circle class="point ${i === points.length - 1 ? 'last' : ''}" cx="${xs[i]}" cy="${ys[i]}" r="4.3"><title>${esc(p.label + ' · ' + pct(p.value))}</title></circle><text class="value-mark" x="${xs[i]}" y="${ys[i]-13}" text-anchor="middle">${pct(p.value)}</text>`).join('')}`}
+  ${points.map((p, i) => points.length > 7 && i !== points.length - 1 && (i % 2 || i === points.length - 2) ? '' :
     `<text class="axis-mark" x="${xs[i]}" y="175" text-anchor="middle">${esc(p.short || p.label)}</text>`).join('')}
   </svg></div>`;
 }

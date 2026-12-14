@@ -19,6 +19,7 @@ import { topicLesson } from '../public/lessons.js';
 import { unclassifiedTopic } from './results-xlsx.js';
 import { topics } from './content.js';
 import { fipiExercises, fipiMathExercises } from './fipi-content.js';
+import { attachFeedback } from './feedback.js';
 import { attachChat } from './chat.js';
 
 const app = express();
@@ -44,7 +45,7 @@ const proxies = (process.env.TRUST_PROXY_IPS || '').split(',').map((value) => va
 if (proxies.length) app.set('trust proxy', proxies);
 app.use(helmet({
   contentSecurityPolicy: { directives: { scriptSrc: ["'self'"], styleSrc: ["'self'"],
-    fontSrc: ["'self'"], imgSrc: ["'self'", 'data:'], frameSrc: ['https://rutube.ru'],
+    fontSrc: ["'self'"], mediaSrc: ["'self'", 'data:'], imgSrc: ["'self'", 'data:'], frameSrc: ['https://rutube.ru'],
     upgradeInsecureRequests: null } },
   strictTransportSecurity: process.env.NODE_ENV === 'production' ? undefined : false,
   referrerPolicy: { policy: 'no-referrer' }
@@ -58,6 +59,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 attachAuth(app);
+attachFeedback(app, requireUser);
 attachChat(app, requireUser);
 attachAdmin(app, requireUser);
 
@@ -113,7 +115,7 @@ app.post('/api/works/:id/staff-ai', requireUser, async (req, res) => {
     const result = await queuedReport(req.user.id, JSON.stringify(['work', id, version]), () => generateReport(evidence));
     const staff = get("SELECT * FROM users WHERE id=? AND active=1 AND must_change=0 AND role<>'student'", req.user.id);
     const freshWork = staff && selectWork(staff);
-    if (!freshWork || groupVersion(workEvidence(workStatistics(freshWork))) !== version) {
+    if (!req.accessCurrent() || !freshWork || groupVersion(workEvidence(workStatistics(freshWork))) !== version) {
       return res.status(409).json({ error: 'Данные или права доступа изменились. Обновите страницу.' });
     }
     run(`INSERT INTO group_reports VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET
@@ -137,7 +139,8 @@ app.post('/api/works/:id/ai', requireUser, student, async (req, res) => {
 
   try {
     const result = await queuedReport(userId, ['student', userId, work.id, version].join(':'), () => generateReport(evidence));
-    const current = report({ id: userId }, work);
+    const currentWork = req.accessCurrent() && worksFor(req.user).find(row => row.id === work.id);
+    const current = currentWork && report(req.user, currentWork);
     if (!current || groupVersion(studentEvidence(current, userId)) !== version) {
       return res.status(409).json({ error: 'Баллы изменились. Откройте отчёт заново.' });
     }
@@ -157,6 +160,9 @@ app.post('/api/groups/ai', requireUser, async (req, res) => {
     return res.status(400).json({ error: 'Проверьте класс и предмет.' });
   }
   const scopeMode = req.body.mode === 'class' ? 'class' : 'subject';
+  const permitted = worksFor(req.user, scopeMode).some(work =>
+    (!className || work.className === className) && (!subject || work.subject === subject));
+  if (!permitted) return res.status(404).json({ error: 'Для этой выборки нет загруженных результатов.' });
   const scope = JSON.stringify([req.user.id, scopeMode, className, subject]);
   const selection = () => groupEvidence(req.user, scopeMode, className, subject);
   const evidence = selection();
@@ -167,7 +173,7 @@ app.post('/api/groups/ai', requireUser, async (req, res) => {
   try {
     const result = await queuedReport(req.user.id, JSON.stringify(['group', scope, version]), () => generateReport(evidence));
     const freshUser = get('SELECT * FROM users WHERE id=? AND active=1', req.user.id);
-    if (!freshUser || freshUser.role !== req.user.role || freshUser.scopes !== req.user.scopes ||
+    if (!req.accessCurrent() || !freshUser || freshUser.role !== req.user.role || freshUser.scopes !== req.user.scopes ||
         freshUser.head_class !== req.user.head_class || groupVersion(selection()) !== version) {
       return res.status(409).json({ error: 'Данные или права доступа изменились. Обновите страницу.' });
     }
@@ -304,8 +310,20 @@ const sprite = `<svg xmlns="http://www.w3.org/2000/svg">${iconNames.map((name) =
   return `<symbol id="${name}" viewBox="0 0 24 24">${file.match(/<svg[^>]*>([\s\S]*)<\/svg>/)[1]}</symbol>`;
 }).join('')}</svg>`;
 app.get('/interface-icons.svg', (_req, res) => res.type('image/svg+xml').set('Cache-Control', 'public,max-age=86400').send(sprite));
-app.use(express.static(directory('../public/')));
-app.get(['/mos-profile', '/cabinet/{*path}'], (_req, res) => res.sendFile(directory('../public/index.html')));
+// Serve only compiled modules and the static resources used by the UI.
+app.use('/build', express.static(directory('../dist/'), { index: false, redirect: false,
+  setHeaders(res, file) {
+    if (file.endsWith('.js')) res.setHeader('Cache-Control', 'public,max-age=31536000,immutable');
+  }
+}));
+for (const folder of ['assets', 'templates', 'fonts']) {
+  app.use('/' + folder, express.static(directory('../public/' + folder + '/'), { index: false, redirect: false }));
+}
+for (const file of ['mark.svg', 'styles.css', 'material.css', 'vendor/katex-0.19.1.mjs', 'vendor/katex-0.19.1.LICENSE']) {
+  app.get('/' + file, (_req, res) => res.sendFile(directory('../public/' + file)));
+}
+app.get(['/', '/index.html', '/mos-profile', '/cabinet/{*path}'], (_req, res) =>
+  res.set('Cache-Control', 'no-cache').sendFile(directory('../dist/index.html')));
 app.use((error, _req, res, _next) => {
   if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Файл превышает лимит 5 МБ.' });
   if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Не удалось прочитать данные.' });

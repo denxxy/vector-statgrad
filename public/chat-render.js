@@ -1,7 +1,11 @@
-import MarkdownIt from '/vendor/markdown-it.mjs';
 import { esc } from './ui.js';
 
+const [{ default: MarkdownIt }, { chatMath }] = await Promise.all([
+  import('/vendor/markdown-it.mjs').catch(() => import('/vendor/markdown-it.mjs?retry=1')),
+  import('./chat-math.js').catch(() => import('./chat-math.js?retry=1'))
+]);
 const markdown = new MarkdownIt({ html: false, breaks: false });
+markdown.use(chatMath);
 const defaultFence = markdown.renderer.rules.fence;
 const numberFormat = new Intl.NumberFormat('ru', { maximumSignificantDigits: 6 });
 const number = (value) => numberFormat.format(value);

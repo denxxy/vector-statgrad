@@ -5,11 +5,12 @@ const text = (value) => typeof value === 'string' ? value.trim() : '';
 const compact = (value) => text(value).replace(/\s+/gu, ' ');
 const classPattern = /(?:^|\s)класс\s*:\s*(\d{1,2}(?:\s*[-–]?\s*\p{L}{1,4}(?![\p{L}\p{N}]))?)(?![\p{L}\p{N}])/iu;
 export const workbookClassPattern = /^\d{1,2}(?:\s*[-–]?\s*\p{L}{1,4})?$/u;
-const taskPattern = /^(?:задание\s*)?№?\s*(\d{1,3})(?:\s*\(?\s*(\d{1,4})\s*б(?:алл(?:а|ов)?)?\.?\s*\)?)?$/iu;
+const prefixes = { A: 'А', B: 'В', C: 'С', K: 'К' };
+const taskPattern = /^(?:задание\s*)?№?\s*(уч|[кkаaвbсc]?)\s*(\d{1,3})(?:\s*[кk]([1-9]\d?))?(?:\s*\(?\s*(\d{1,4})\s*б(?:алл(?:а|ов)?)?\.?\s*\)?)?$/iu;
 const nameHeading = (cell) => /^(?:ф\.?\s*и\.?(?:\s*о\.?)?|фамилия)(?:$|[,\s])/iu.test(compact(cell));
 const isEmpty = (value) => value == null || value === '';
 const maximumHeading = (cell) => /^максимум(?: баллов)?$/iu.test(compact(cell));
-const ignoredHeading = /^(?:нет(?:\s+0\s*б(?:алл(?:а|ов)?)?\.?)?|[-–—]|(?:№\s*)?вариант|зач[её]т\*?|%\s*выпол\s*нения|год\.?\s*отм\.?|примечание)$/iu;
+const ignoredHeading = /^(?:нет(?:\s+0\s*б(?:алл(?:а|ов)?)?\.?)?|[-–—]|(?:№\s*)?вариант|выбор задания 38|зач[её]т\*?|%\s*выпол\s*нения|год\.?\s*отм\.?|примечание)$/iu;
 const footerLabel = /^(?:\d+\s+балл(?:а|ов)?|нет ответа|тема не изучена|всего(?:\s+всего)?|итого|средний балл):?$|^\*/iu;
 
 function dateValue(value) {
@@ -27,7 +28,7 @@ function points(value) {
   return /^\d+(?:[.,]\d+)?$/.test(score) ? Number(score.replace(',', '.')) : NaN;
 }
 
-function parseSheet(data, headerIndex, pupilColumn, classOverride) {
+export function parseSheet(data, headerIndex, pupilColumn, classOverride) {
   const header = data[headerIndex];
   const firstNameColumn = /^фамилия$/iu.test(compact(header[pupilColumn])) &&
     /^имя$/iu.test(compact(header[pupilColumn + 1])) ? pupilColumn + 1 : -1;
@@ -44,18 +45,24 @@ function parseSheet(data, headerIndex, pupilColumn, classOverride) {
     const heading = compact(String(header[column] ?? ''));
     const match = taskPattern.exec(heading);
     if (match) {
-      const maximum = maximumRow ? points(maximumRow[column]) : Number(match[2] ?? 1);
-      if (!Number.isInteger(maximum) || maximum < 1 || maximum > 9999 || (match[2] && maximum !== Number(match[2]))) {
-        throw new Error(`Укажите корректный максимум для задания ${match[1]} в столбце ${column + 1}.`);
+      const [, letter, digits, criterion, statedMaximum] = match;
+      const taskNumber = Number(digits);
+      if (taskNumber === 0) throw new Error(`Укажите положительный номер задания в столбце ${column + 1}.`);
+      const prefix = letter.toUpperCase();
+      const part = prefix === 'УЧ' ? 'УЧ ' : (prefixes[prefix] ?? prefix);
+      const number = part + taskNumber + (criterion ? ' К' + criterion : '');
+      const maximum = maximumRow ? points(maximumRow[column]) : Number(statedMaximum ?? 1);
+      if (!Number.isInteger(maximum) || maximum < 1 || maximum > 9999 || (statedMaximum && maximum !== Number(statedMaximum))) {
+        throw new Error(`Укажите корректный максимум для задания ${number} в столбце ${column + 1}.`);
       }
-      tasks.push({ column, number: String(Number(match[1])), maximum });
+      tasks.push({ column, number, maximum });
     } else if (!heading && isEmpty(maximumRow?.[column])) {
       blankColumns.push(column);
     } else if (!ignoredHeading.test(heading)) {
       throw new Error(`Не распознан номер или максимум задания в столбце ${column + 1}.`);
     }
   }
-  if (!tasks.length || tasks.length > 200 || tasks.some((task) => task.maximum < 1 || task.number === '0') ||
+  if (!tasks.length || tasks.length > 200 ||
       new Set(tasks.map((task) => task.number)).size !== tasks.length) {
     throw new Error('В заголовке должны быть уникальные номера заданий и положительные максимумы.');
   }
@@ -80,7 +87,8 @@ function parseSheet(data, headerIndex, pupilColumn, classOverride) {
   const date = dateValue(field('дата')) || (dates.size === 1 ? [...dates][0] : '');
   const sheetClass = compact(field('класс')) || classMatch?.[1] || '';
   const className = classOverride || sheetClass;
-  const subject = compact(field('предмет'));
+  const subject = compact(field('предмет')) || compact(preamble
+    .map((cell) => /^предмет\s*:\s*(.+)$/iu.exec(compact(cell))?.[1]).find(Boolean));
   if (!date || !workbookClassPattern.test(className) || !title) throw new Error('Укажите дату, название и класс над таблицей результатов.');
 
   const pupils = [];

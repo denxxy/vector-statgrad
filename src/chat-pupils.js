@@ -1,3 +1,4 @@
+import { metric, scoreThreshold, scoreSubjects } from './chat-scores.js';
 import { workStatistics } from './analytics.js';
 import { all } from './db.js';
 import { date } from '../public/ui.js';
@@ -46,6 +47,9 @@ export function findClasses(text) {
 export const userText = (messages) => messages.filter(({ role }) => role === 'user')
   .map(({ content }) => content.split(/\n\nТекст вложения \d+\n/u, 1)[0]);
 
+export const allWorksRequested = text =>
+  /за\s+(?:весь\s+период|вс[её]\s+время)|(?<!\p{L})все(?:х|м|ми)?\s+(?:\p{L}+\s+){0,4}(?:пробник|пробн\p{L}*\s+(?:егэ|экзамен|работ)|стат[\s-]*град|работ|контрольн|диагностик|тренировочн)/iu.test(text);
+
 export function wantsPupilList(messages) {
   const prompts = userText(messages);
   const question = prompts.at(-1)?.toLowerCase() || '';
@@ -54,21 +58,12 @@ export function wantsPupilList(messages) {
   const list = /ученик(?:и|ов|ам|ах|ами)(?!\p{L})|учениц(?:ы|ам|ах|ами)?(?!\p{L})|учащ(?:иеся|ихся|имся)|школьник(?:и|ов|ам)|фио|поим[её]нно|фамилии/iu.test(question);
   const followup = /поим[её]нно|фамилии|конкретн\p{L}*\s+учен|(?:^|\s)кто\s+из\s+них/iu.test(question) &&
     prompts.slice(0, -1).some((prompt) => /балл|результат|оценк|успева|написал/iu.test(prompt));
-  return followup || (people && ranking) || (list && /балл|результат|оценк|успева|рейтин|персонал|индивидуал|класс/iu.test(question));
-}
-
-function requestedValue(question) {
-  const match = /(?:ниже|меньше|менее|не\s+более|не\s+выше|выше|больше|более|не\s+менее|не\s+ниже)\s+(\d{1,3}(?:[.,]\d+)?)\s*%/iu.exec(question);
-  if (!match) return null;
-  const value = Number(match[1].replace(',', '.'));
-  if (value > 100) return null;
-  const inclusive = match[0].toLowerCase().startsWith('не ');
-  const lower = /(?:не\s+более|не\s+выше|^(?:ниже|меньше|менее))/iu.test(match[0]);
-  return { value, inclusive, lower };
+  return followup || (people && Boolean(scoreThreshold(question))) || (people && ranking) || (list && /балл|результат|оценк|успева|рейтин|персонал|индивидуал|класс/iu.test(question));
 }
 
 function filterPupilScore(score, filter) {
   if (!filter) return true;
+  if (score == null) return false;
   if (score === filter.value) return filter.inclusive;
   return filter.lower ? score < filter.value : score > filter.value;
 }
@@ -77,7 +72,7 @@ export function pupilWorkGroups(permitted, messages, query, identify, inheritSco
   const prompts = userText(messages);
   const question = prompts.at(-1) || '';
   const references = [question, query || '', ...(inheritScope ? prompts.slice(0, -1).reverse() : [])];
-  const allDates = /за\s+(?:весь\s+период|вс[её]\s+время)|по\s+всем\s+работам/iu.test(question);
+  const allDates = allWorksRequested(question);
   const dateQuery = allDates ? question : references.find((value) => findDates(value).size || findMonthDays(value).size) || '';
   const dates = findDates(dateQuery);
   const days = dates.size ? new Set() : findMonthDays(dateQuery);
@@ -91,10 +86,7 @@ export function pupilWorkGroups(permitted, messages, query, identify, inheritSco
   const classes = /по\s+всем\s+классам|во\s+всех\s+классах/iu.test(question)
     ? new Set() : references.map(findClasses).find((values) => values.size) || new Set();
   const subjectNames = all('SELECT DISTINCT subject FROM works').map(({ subject }) => subject);
-  const subjectMatches = (text) => subjectNames.filter((subject) => {
-    const title = subject.toLowerCase(), normalized = text.toLowerCase();
-    return normalized.includes(title) || (title.length > 6 && normalized.includes(title.slice(0, -2)));
-  });
+  const subjectMatches = text => scoreSubjects(text, subjectNames);
   const subjects = /по\s+всем\s+предметам/iu.test(question)
     ? [] : references.map(subjectMatches).find((matches) => matches.length) || [];
   const key = query?.trim();
@@ -103,7 +95,8 @@ export function pupilWorkGroups(permitted, messages, query, identify, inheritSco
   const codeText = [question, key].filter(Boolean).join(' ').toLowerCase().split(/[^\p{L}\d_.-]+/u);
   const knownCode = all('SELECT code FROM works').find(({ code }) => codeText.includes(code.toLowerCase()))?.code;
   const minFirst = !/лучш|наивысш|наибольш|сам[а-я]+\s+высок/iu.test(question);
-  const threshold = requestedValue(question);
+  const threshold = scoreThreshold(question);
+  const kind = threshold?.kind ?? (/вторичн|тестов\p{L}*\s+балл/iu.test(question) ? 'secondary' : /первичн/iu.test(question) ? 'primary' : 'percent');
   const matching = permitted.filter(({ work }) =>
     (range ? work.date >= range[0] && work.date <= range[1] : !dates.size || dates.has(work.date)) &&
     (!days.size || matchingDays.get(work.date.slice(5)) === work.date) &&
@@ -119,13 +112,14 @@ export function pupilWorkGroups(permitted, messages, query, identify, inheritSco
     const { students, pendingStudents, stats, tasks } = workStatistics(work);
     const allPupils = [...students, ...pendingStudents];
     if (!allPupils.length) continue;
-    const people = allPupils.filter((pupil) => (!identify || identify(pupil, work)) && filterPupilScore(pupil.score, threshold))
-      .sort((a, b) => (minFirst ? a.score - b.score : b.score - a.score) || classCollator.compare(a.name, b.name));
+    const people = allPupils.filter((pupil) => (!identify || identify(pupil, work)) && filterPupilScore(metric(pupil, kind), threshold))
+      .sort((a, b) => (metric(a, kind) == null) - (metric(b, kind) == null) ||
+        (minFirst ? 1 : -1) * (metric(a, kind) - metric(b, kind)) || classCollator.compare(a.name, b.name));
     if (identify && !people.length) continue;
     latestDate ??= work.date;
     const href = `/cabinet/work/${work.id}/${mode}`;
-    const rows = people.map(({ name, userId, earned, maximum, score }) => ({
-        name, earned, maximum, score, pending: !userId,
+    const rows = people.map(({ name, userId, earned, maximum, score, ege }) => ({
+        name, earned, maximum, score, ege, pending: !userId,
         href: userId ? `/cabinet/pupil/${work.id}/${mode}/${userId}` : href
       }));
     const table = { className: work.className, title: work.title, date: date(work.date, 'long'), href, submitted: allPupils.length,

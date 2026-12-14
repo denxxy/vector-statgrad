@@ -1,5 +1,11 @@
 import { aiReport, chart, date, egeResult, egeScaleLink, egeScaleText, empty, esc, filters, heading, icon, labels, mean, panel, pct, primaryResult, stat, table, tag, uniq } from './ui.js';
 
+function workDetails(work) {
+  const subject = work.title === work.subject ? '' : work.subject;
+  const code = work.code.startsWith('xlsx-') ? '' : work.code;
+  return [subject, code].filter(Boolean).join(' · ');
+}
+
 export function staffPage(user, data, selection, page) {
   const attendance = page === 'attendance';
   const topicPage = page === 'weak';
@@ -16,10 +22,10 @@ export function staffPage(user, data, selection, page) {
   const submitted = due.reduce((sum, work) => sum + work.submitted, 0);
   const expected = due.reduce((sum, work) => sum + work.expected, 0);
   const scores = new Map();
-  for (const work of (attendance ? due : completed)) {
+  for (const work of (attendance || page === 'school' ? due : completed)) {
     if (!scores.has(work.date)) scores.set(work.date, { works: [], submitted: 0, expected: 0 });
     const row = scores.get(work.date);
-    row.works.push(work.average);
+    if (work.submitted) row.works.push(work.average);
     row.submitted += work.submitted;
     row.expected += work.expected;
   }
@@ -27,13 +33,31 @@ export function staffPage(user, data, selection, page) {
     ? Math.round(row.submitted * 100 / row.expected) : mean(row.works),
     detail: attendance ? `${row.submitted} из ${row.expected}` : '' }));
   const avg = mean(completed.map((work) => work.average));
+  const results = [...scores.entries()].filter(([,r]) => r.submitted).map(([key,row]) =>
+    ({ label: date(key), value: mean(row.works.filter(v => v != null)) }));
+  const participation = [...scores.entries()].filter(([,r]) => r.expected).map(([key,row]) =>
+    ({ label: date(key), value: Math.round(row.submitted*100/row.expected), detail: row.submitted+' из '+row.expected }));
+  const breakdown = uniq(completed.map(w=>w.subject)).map(subject=>({
+    subject, value:mean(completed.filter(w=>w.subject===subject).map(w=>w.average))
+  })).sort((a,b)=>b.value-a.value);
+  const subjectPanel = panel('По предметам','',breakdown.length ? breakdown.map(({subject,value}) =>
+    `<button class="subject-bar" data-pick-subject="${esc(subject===selection.subject?'':subject)}" aria-pressed="${subject===selection.subject}">
+      <span>${esc(subject)}</span><strong>${pct(value)}</strong>
+      <meter min="0" max="100" value="${Number(value)}" aria-hidden="true"></meter></button>`).join('') : empty('Ещё нет результатов.'),'','by-subject');
+  const dynamics = panel('Динамика','',
+    `<div data-plot="scores"><p>Среднее за период · ${pct(avg)}</p>${chart(results,{label:'Средний результат'})}</div>
+    <div data-plot="attendance" hidden><p>Участие за период · ${expected?pct(Math.round(submitted*100/expected)):'—'}</p>
+    ${chart(participation,{label:'Участие'})}</div>`,
+    '<div class="segments"><button data-series="scores" aria-pressed="true">Результаты</button><button data-series="attendance" aria-pressed="false">Участие</button></div>', 'staff-chart');
   const classCount = uniq(items.map((work) => work.className)).length;
   const mode = page === 'class' ? 'class' : 'subject';
   const workContext = attendance ? 'attendance' : mode;
-  const workingTable = table('Работы', ['Работа', 'Дата', 'Класс', 'Сдали', 'Средний результат', ''], [...items].reverse().map((work) => [
-    `<div class="cell-title"><strong>${esc(work.title)}</strong><small>${esc(work.code)}</small></div>`,
-    date(work.date), esc(work.className), work.submitted ? `${work.submitted} / ${work.expected}` :
-      tag(work.date >= data.today ? 'Запланирована' : 'Ожидает результатов'),
+  let cumulative=0;
+  const totalSeries = [...scores.values()].map(row => cumulative += row.works.length);
+  const workingTable = table('Работы', ['Работа', 'Дата', 'Класс', 'Сдали', 'Средний результат', 'Детали'], [...items].reverse().map((work) => [
+    `<div class="cell-title"><strong>${esc(work.title)}</strong>${workDetails(work) ? '<small>' + esc(workDetails(work)) + '</small>' : ''}</div>`,
+    date(work.date, 'long'), esc(work.className), work.submitted ? `${work.submitted} / ${work.expected}` :
+      tag(work.date > data.today ? 'Запланирована' : 'Ожидает результатов'),
     `<strong>${pct(work.average)}</strong>`,
     `<a class="text-link" href="/cabinet/work/${work.id}/${workContext}">Статистика</a>`
   ]), 'Работ в этой выборке пока нет.', { stackOnMobile: true });
@@ -41,7 +65,7 @@ export function staffPage(user, data, selection, page) {
     table('Темы по классам', ['Тема', 'Класс', 'Предмет', 'Задания с потерей баллов', 'Результат'], topics.map((topic) => [
       esc(topic.name), esc(topic.className), esc(topic.subject), `${topic.errors} / ${topic.total}`,
       `<strong>${pct(topic.score)}</strong>`
-    ]), 'В этой выборке нет тем с потерей баллов.', { stackOnMobile: true }), '', 'table-panel');
+    ]), data.topics.some(filtered) ? 'В этой выборке нет тем с потерей баллов.' : 'Для выбранных работ пока нет данных по темам.', { stackOnMobile: true }), '', 'table-panel');
   const summary = panel('Сводный ИИ-разбор', 'Разбор учитывает выбранные класс и предмет.',
     `<div class="ai-report">
     <div data-ai-body tabindex="-1">${data.aiEnabled ? (completed.length
@@ -49,15 +73,15 @@ export function staffPage(user, data, selection, page) {
     ${data.aiEnabled && completed.length ? `<form data-form="group-ai" data-mode="${mode}">
       <button class="button primary">Сформировать ИИ-разбор</button><p class="form-feedback" aria-live="polite"></p></form>` : ''}
     </div>`);
-  return `${heading(title, '', user.role === 'admin' && !topicPage ? `<a class="button primary" href="/cabinet/import">${icon('upload')} Импорт результатов</a>` : '')}
+  return `${heading(title, page==='school' && items.length ? date(items[0].date,'long')+' — '+date(items.at(-1).date,'long') : '', user.role === 'admin' && !topicPage ? `<a class="button primary" href="/cabinet/import">${icon('upload')} Импорт результатов</a>` : '')}
     <div class="view-tools" role="group" aria-label="Фильтры результатов">${controls}</div>
     ${topicPage ? topicPanel : `
-    <div class="stat-grid" aria-label="Сводка результатов">
-      ${stat(attendance ? 'Работы по расписанию' : 'Средний результат', attendance ? items.length : pct(avg))}
-      ${stat('Участие в прошедших работах', expected ? pct(Math.round(submitted * 100 / expected)) : '—')}
-      ${stat(attendance ? 'Классы' : 'Работы с результатами', attendance ? classCount : completed.length)}
+    <div class="stat-grid summary-grid" aria-label="Сводка результатов">
+      ${stat(attendance ? 'Работы по расписанию' : 'Средний результат', attendance ? items.length : pct(avg), '', 'chart-no-axes-column-increasing', attendance ? [] : results.map(r=>r.value))}
+      ${stat('Участие в работах', expected ? pct(Math.round(submitted * 100 / expected)) : '—', '', 'users-round', participation.map(r=>r.value))}
+      ${stat(attendance ? 'Классы' : 'Работ с результатами', attendance ? classCount : completed.length, '', 'file-check-2', attendance ? [] : totalSeries)}
     </div>
-    ${panel(attendance ? 'Динамика участия' : 'Динамика результатов',
+    ${page === 'school' ? `<div class="overview">${dynamics}${subjectPanel}</div>` : panel(attendance ? 'Динамика участия' : 'Динамика результатов',
       attendance ? 'Доля учеников, по которым загружены результаты.' : '',
       chart(series, { bars: attendance, label: attendance ? 'Динамика участия' : 'Динамика результатов' }), '', 'staff-chart')}
     ${panel(attendance ? 'Расписание работ' : 'Результаты по работам', '', workingTable, '', 'table-panel')}
@@ -99,7 +123,7 @@ export function staffWork(workResult, context, user) {
     ${aiEnabled && stats.submitted && !ai ? `<form data-form="work-ai" data-id="${work.id}" data-mode="${workContext === 'class' ? 'class' : 'subject'}">
       <button class="button primary">Сформировать ИИ-разбор</button><p class="form-feedback" aria-live="polite"></p></form>` : ''}</div>`;
   return `<a class="back" href="/cabinet/${back}">${icon('arrow-left')} ${head}</a>`
-    + heading(work.title, `${work.className} класс, ${date(work.date, 'long')} (${work.code})`)
+    + heading(work.title, [work.className + ' класс', date(work.date, 'long'), workDetails(work)].filter(Boolean).join(', '))
     + `<div class="stat-grid" aria-label="Сводка работы">
       ${stat('Загружено результатов', `${stats.submitted} из ${work.expected}`, stats.pending ? `Ждут привязки ${stats.pending}` : '')}
       ${stat('Средний первичный балл', primaryResult(stats.primaryAverage, stats.primaryMaximum, true),
@@ -184,8 +208,13 @@ export function importsPage(fipiMath, pendingCount) {
       <a class="text-link" href="/templates/results.xlsx" download>Скачать шаблон Excel</a>
       <a class="text-link" href="/templates/results.csv" download>Скачать шаблон CSV</a></div>
       <label class="field">Файл результатов<input name="file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="results-formats" required></label>
-      <small id="results-formats">CSV по шаблону или XLSX с фамилией, именем и баллами по заданиям.</small>
-      <div data-xlsx-options hidden><label class="field">Класс для импорта XLSX
+      <small id="results-formats">CSV по шаблону или XLSX с фамилией, именем и баллами по заданиям. Поддерживаются критерии (24 К1) и устная часть (УЧ 4 К2).</small>
+      <div data-xlsx-options hidden>
+        <label class="field">Предмет
+          <input name="subjectOverride" maxlength="100" placeholder="Определить автоматически">
+          <small>Заполните, если предмет указан неверно или его нет в файле.</small>
+        </label>
+        <label class="field">Класс для импорта XLSX
         <input name="classOverride" placeholder="Например, 11Б" maxlength="24">
         <small>Оставьте пустым, чтобы взять класс из файла.</small></label></div>
       <small data-results-pending ${pendingCount ? '' : 'hidden'}>Ожидают привязки <strong>${esc(pendingCount)}</strong></small>
